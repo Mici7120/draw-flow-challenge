@@ -8,13 +8,20 @@ let previousFocus: HTMLElement | null = null;
 
 watch(
   () => props.workspace.isDrawerOpen.value,
-  async (open) => {
+  async (open, prevOpen) => {
     if (open) {
-      previousFocus = document.activeElement as HTMLElement | null;
+      if (!prevOpen) {
+        previousFocus = document.activeElement as HTMLElement | null;
+      }
       await nextTick();
+      if (!props.workspace.isDrawerOpen.value) {
+        return;
+      }
       closeBtnRef.value?.focus();
-    } else if (previousFocus) {
-      previousFocus.focus();
+    } else {
+      if (previousFocus?.isConnected) {
+        previousFocus.focus();
+      }
       previousFocus = null;
     }
   },

@@ -194,4 +194,57 @@ describe("WorkspaceChrome components (T006)", () => {
     expect(screen.getByRole("complementary", { name: /saved programs/i })).toBeInTheDocument();
     expect(screen.getByText(/no saved programs yet/i)).toBeInTheDocument();
   });
+
+  it("traps Tab/Shift+Tab in dialogs, retains focus after Connect/Disconnect for Escape, and handles '::' node IDs", async () => {
+    const user = userEvent.setup();
+    const specialProgram: Program = {
+      id: "special-1",
+      name: "Colon IDs",
+      graph: {
+        nodes: [
+          { id: "start::1", kind: "start", data: {}, position: { x: 80, y: 120 } },
+          { id: "out::1", kind: "output", data: {}, position: { x: 360, y: 120 } },
+        ],
+        edges: [],
+      },
+      created_at: "2026-12-17T10:00:00Z",
+      updated_at: "2026-12-17T10:00:00Z",
+    };
+    const { client } = makeFakeClient([specialProgram]);
+    const { workspace } = renderChrome(client);
+
+    await workspace.requestLoadProgram("special-1");
+    workspace.openWiringSession("start::1");
+    const dialog = await screen.findByRole("dialog", { name: /connect & disconnect ports/i });
+
+    // Connect target with "::" in ID -> focus stays inside dialog -> Escape dismisses cleanly
+    await user.click(screen.getByRole("button", { name: /^connect$/i }));
+    expect(workspace.graph.value.edges).toHaveLength(1);
+    expect(workspace.graph.value.edges[0]?.target).toBe("out::1");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: /connect & disconnect ports/i })).toBeNull();
+
+    // Reopen on target -> Disconnect removes focused button -> focus stays in dialog -> Escape dismisses
+    workspace.openWiringSession("out::1");
+    const disconnectBtn = await screen.findByRole("button", { name: /disconnect/i });
+    const dialog2 = screen.getByRole("dialog", { name: /connect & disconnect ports/i });
+    await user.click(disconnectBtn);
+    expect(workspace.graph.value.edges).toHaveLength(0);
+    expect(dialog2.contains(document.activeElement)).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: /connect & disconnect ports/i })).toBeNull();
+
+    // Discard dialog traps Tab and Shift+Tab within its 2 buttons
+    await user.click(screen.getByRole("button", { name: /^new$/i }));
+    const cancelBtn = screen.getByRole("button", { name: /^cancel$/i });
+    const discardBtn = screen.getByRole("button", { name: /discard changes/i });
+    expect(cancelBtn).toHaveFocus();
+    await user.keyboard("{Tab}");
+    expect(discardBtn).toHaveFocus();
+    await user.keyboard("{Tab}");
+    expect(cancelBtn).toHaveFocus();
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(discardBtn).toHaveFocus();
+  });
 });

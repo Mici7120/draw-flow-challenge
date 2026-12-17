@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import type { EditorWorkspace } from "../state/useEditorWorkspace";
 import { trapFocusKeydown } from "./focusTrap";
 
@@ -7,6 +7,7 @@ const props = defineProps<{ workspace: EditorWorkspace }>();
 const panelRef = ref<HTMLElement | null>(null);
 const cancelBtnRef = ref<HTMLButtonElement | null>(null);
 let previousFocus: HTMLElement | null = null;
+let keydownBound = false;
 
 const description = computed(() => {
   const pending = props.workspace.pendingDiscard.value;
@@ -20,21 +21,10 @@ const description = computed(() => {
   return `Loading ${targetName} will discard your unsaved edits on the canvas.`;
 });
 
-watch(
-  () => props.workspace.pendingDiscard.value,
-  async (pending) => {
-    if (pending) {
-      previousFocus = document.activeElement as HTMLElement | null;
-      await nextTick();
-      cancelBtnRef.value?.focus();
-    } else if (previousFocus) {
-      previousFocus.focus();
-      previousFocus = null;
-    }
-  },
-);
-
-function onKeydown(event: KeyboardEvent): void {
+function onDocumentKeydown(event: KeyboardEvent): void {
+  if (!props.workspace.pendingDiscard.value) {
+    return;
+  }
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
@@ -43,10 +33,51 @@ function onKeydown(event: KeyboardEvent): void {
   }
   trapFocusKeydown(event, panelRef.value);
 }
+
+function bindDocumentKeydown(): void {
+  if (!keydownBound) {
+    document.addEventListener("keydown", onDocumentKeydown, true);
+    keydownBound = true;
+  }
+}
+
+function unbindDocumentKeydown(): void {
+  if (keydownBound) {
+    document.removeEventListener("keydown", onDocumentKeydown, true);
+    keydownBound = false;
+  }
+}
+
+watch(
+  () => props.workspace.pendingDiscard.value,
+  async (pending, prevPending) => {
+    if (pending) {
+      if (!prevPending) {
+        previousFocus = document.activeElement as HTMLElement | null;
+      }
+      bindDocumentKeydown();
+      await nextTick();
+      if (!props.workspace.pendingDiscard.value) {
+        return;
+      }
+      cancelBtnRef.value?.focus();
+    } else {
+      unbindDocumentKeydown();
+      if (previousFocus?.isConnected) {
+        previousFocus.focus();
+      }
+      previousFocus = null;
+    }
+  },
+);
+
+onBeforeUnmount(() => {
+  unbindDocumentKeydown();
+});
 </script>
 
 <template>
-  <div v-if="workspace.pendingDiscard.value" class="dialog-backdrop" @keydown="onKeydown">
+  <div v-if="workspace.pendingDiscard.value" class="dialog-backdrop">
     <div
       ref="panelRef"
       class="dialog-panel"
@@ -54,6 +85,7 @@ function onKeydown(event: KeyboardEvent): void {
       aria-modal="true"
       aria-labelledby="discard-dialog-title"
       aria-describedby="discard-dialog-desc"
+      tabindex="-1"
     >
       <h2 id="discard-dialog-title" class="dialog-title">Discard unsaved changes?</h2>
       <p id="discard-dialog-desc" class="dialog-body">{{ description }}</p>

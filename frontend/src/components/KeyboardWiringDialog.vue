@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { formatNodeSummary, listCompatibleTargets } from "../domain/guardrails";
 import { BLOCK_CATALOG, type GraphEdge, type GraphNode } from "../domain/programModel";
 import type { EditorWorkspace } from "../state/useEditorWorkspace";
@@ -11,8 +11,9 @@ const outPortSelectRef = ref<HTMLSelectElement | null>(null);
 const closeBtnRef = ref<HTMLButtonElement | null>(null);
 
 const selectedSourcePort = ref("");
-const selectedTargetKey = ref("");
+const selectedTargetIndex = ref<number>(-1);
 let previousFocus: HTMLElement | null = null;
+let keydownBound = false;
 
 const activeNode = computed<GraphNode | null>(() => {
   const session = props.workspace.wiringSession.value;
@@ -66,56 +67,13 @@ function describeEdge(edge: GraphEdge): string {
 function syncDefaults(): void {
   const firstOut = outputPorts.value[0];
   selectedSourcePort.value = firstOut ? firstOut.name : "";
-  const firstTarget = compatibleTargets.value[0];
-  selectedTargetKey.value = firstTarget ? `${firstTarget.targetId}::${firstTarget.targetPort}` : "";
+  selectedTargetIndex.value = compatibleTargets.value.length > 0 ? 0 : -1;
 }
 
-watch(
-  () => props.workspace.wiringSession.value,
-  async (session) => {
-    if (session) {
-      previousFocus = document.activeElement as HTMLElement | null;
-      syncDefaults();
-      await nextTick();
-      if (outPortSelectRef.value) {
-        outPortSelectRef.value.focus();
-      } else {
-        closeBtnRef.value?.focus();
-      }
-    } else if (previousFocus) {
-      previousFocus.focus();
-      previousFocus = null;
-    }
-  },
-);
-
-watch(selectedSourcePort, () => {
-  const firstTarget = compatibleTargets.value[0];
-  selectedTargetKey.value = firstTarget ? `${firstTarget.targetId}::${firstTarget.targetPort}` : "";
-});
-
-watch(compatibleTargets, (targets) => {
-  const stillValid = targets.some(
-    (t) => `${t.targetId}::${t.targetPort}` === selectedTargetKey.value,
-  );
-  if (!stillValid) {
-    const first = targets[0];
-    selectedTargetKey.value = first ? `${first.targetId}::${first.targetPort}` : "";
-  }
-});
-
-function handleConnect(): void {
-  if (!activeNode.value || !selectedSourcePort.value || !selectedTargetKey.value) {
+function onDocumentKeydown(event: KeyboardEvent): void {
+  if (!activeNode.value) {
     return;
   }
-  const [targetId, targetPort] = selectedTargetKey.value.split("::");
-  if (!targetId || !targetPort) {
-    return;
-  }
-  props.workspace.connectPorts(activeNode.value.id, selectedSourcePort.value, targetId, targetPort);
-}
-
-function onKeydown(event: KeyboardEvent): void {
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
@@ -124,16 +82,107 @@ function onKeydown(event: KeyboardEvent): void {
   }
   trapFocusKeydown(event, panelRef.value);
 }
+
+function bindDocumentKeydown(): void {
+  if (!keydownBound) {
+    document.addEventListener("keydown", onDocumentKeydown, true);
+    keydownBound = true;
+  }
+}
+
+function unbindDocumentKeydown(): void {
+  if (keydownBound) {
+    document.removeEventListener("keydown", onDocumentKeydown, true);
+    keydownBound = false;
+  }
+}
+
+watch(
+  () => props.workspace.wiringSession.value,
+  async (session, prevSession) => {
+    if (session) {
+      if (!prevSession) {
+        previousFocus = document.activeElement as HTMLElement | null;
+      }
+      bindDocumentKeydown();
+      syncDefaults();
+      await nextTick();
+      if (!props.workspace.wiringSession.value) {
+        return;
+      }
+      if (outPortSelectRef.value) {
+        outPortSelectRef.value.focus();
+      } else {
+        closeBtnRef.value?.focus();
+      }
+    } else {
+      unbindDocumentKeydown();
+      if (previousFocus?.isConnected) {
+        previousFocus.focus();
+      }
+      previousFocus = null;
+    }
+  },
+);
+
+onBeforeUnmount(() => {
+  unbindDocumentKeydown();
+});
+
+watch(selectedSourcePort, () => {
+  selectedTargetIndex.value = compatibleTargets.value.length > 0 ? 0 : -1;
+});
+
+watch(compatibleTargets, (targets) => {
+  if (targets.length === 0) {
+    selectedTargetIndex.value = -1;
+  } else if (selectedTargetIndex.value < 0 || selectedTargetIndex.value >= targets.length) {
+    selectedTargetIndex.value = 0;
+  }
+});
+
+async function handleConnect(): Promise<void> {
+  if (!activeNode.value || !selectedSourcePort.value) {
+    return;
+  }
+  const target = compatibleTargets.value[selectedTargetIndex.value];
+  if (!target) {
+    return;
+  }
+  props.workspace.connectPorts(
+    activeNode.value.id,
+    selectedSourcePort.value,
+    target.targetId,
+    target.targetPort,
+  );
+  await nextTick();
+  if (compatibleTargets.value.length === 0) {
+    (outPortSelectRef.value ?? closeBtnRef.value)?.focus();
+  }
+}
+
+async function handleDisconnect(edgeId: string): Promise<void> {
+  props.workspace.disconnectEdge(edgeId);
+  await nextTick();
+  const remainingDisconnect =
+    panelRef.value?.querySelector<HTMLButtonElement>("[data-disconnect-btn]");
+  if (remainingDisconnect) {
+    remainingDisconnect.focus();
+  } else {
+    (outPortSelectRef.value ?? closeBtnRef.value)?.focus();
+  }
+}
 </script>
 
 <template>
-  <div v-if="activeNode" class="dialog-backdrop" @keydown="onKeydown">
+  <div v-if="activeNode" class="dialog-backdrop">
     <div
       ref="panelRef"
       class="dialog-panel"
       role="dialog"
       aria-modal="true"
       aria-labelledby="wiring-dialog-title"
+      tabindex="-1"
     >
       <h2 id="wiring-dialog-title" class="dialog-title">
         Connect &amp; Disconnect Ports — {{ formatNodeSummary(activeNode) }}
@@ -161,17 +210,17 @@ function onKeydown(event: KeyboardEvent): void {
             <label for="wiring-target-port">Compatible target port</label>
             <select
               id="wiring-target-port"
-              v-model="selectedTargetKey"
+              v-model.number="selectedTargetIndex"
               class="field-select"
               :disabled="compatibleTargets.length === 0"
             >
-              <option v-if="compatibleTargets.length === 0" value="">
+              <option v-if="compatibleTargets.length === 0" :value="-1">
                 No compatible targets available
               </option>
               <option
-                v-for="target in compatibleTargets"
-                :key="`${target.targetId}::${target.targetPort}`"
-                :value="`${target.targetId}::${target.targetPort}`"
+                v-for="(target, index) in compatibleTargets"
+                :key="`${index}-${target.targetId}-${target.targetPort}`"
+                :value="index"
               >
                 {{ target.label }}
               </option>
@@ -201,8 +250,9 @@ function onKeydown(event: KeyboardEvent): void {
             </span>
             <button
               type="button"
+              data-disconnect-btn
               :aria-label="`Disconnect ${entry.summary}`"
-              @click="workspace.disconnectEdge(entry.edge.id)"
+              @click="handleDisconnect(entry.edge.id)"
             >
               Disconnect
             </button>

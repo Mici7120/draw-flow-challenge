@@ -46,6 +46,7 @@ describe("WCAG 2.2 AA contrast tokens (AC-11)", () => {
       ["flow port badge text", "--color-text-on-accent", "--color-flow-port"],
       ["value port badge text", "--color-text-on-accent", "--color-value-port"],
       ["danger button text", "--color-text-on-accent", "--color-danger"],
+      ["danger hover button text", "--color-text-on-accent", "--color-danger-hover"],
       ["danger banner text", "--color-danger", "--color-danger-bg"],
       ["unsaved warning badge text", "--color-warning-text", "--color-warning-bg"],
     ];

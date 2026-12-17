@@ -70,6 +70,11 @@ button[aria-disabled="true"] {
   font-weight: 600;
 }
 
+.btn-danger:hover:not(:disabled) {
+  background: var(--color-danger-hover);
+  border-color: var(--color-danger-hover);
+}
+
 :focus-visible {
   outline: 3px solid var(--color-focus-ring);
   outline-offset: 2px;

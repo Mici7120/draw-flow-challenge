@@ -1,7 +1,30 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import type { EditorWorkspace } from "../state/useEditorWorkspace";
 
-defineProps<{ workspace: EditorWorkspace }>();
+const props = defineProps<{ workspace: EditorWorkspace }>();
+
+const isBannerDuplicate = computed(
+  () =>
+    Boolean(props.workspace.bannerError.value) &&
+    props.workspace.liveAnnouncement.value === props.workspace.bannerError.value?.message,
+);
+
+const assertiveText = computed(() =>
+  props.workspace.announcementPriority.value === "assertive" && !isBannerDuplicate.value
+    ? props.workspace.liveAnnouncement.value
+    : "",
+);
+
+const politeText = computed(() => {
+  if (isBannerDuplicate.value) {
+    return "Action required — see error banner above.";
+  }
+  if (props.workspace.announcementPriority.value === "assertive") {
+    return "";
+  }
+  return props.workspace.liveAnnouncement.value || "Ready.";
+});
 </script>
 
 <template>
@@ -28,24 +51,11 @@ defineProps<{ workspace: EditorWorkspace }>();
 
     <div class="status-bar">
       <span class="status-label">Status:</span>
-      <span
-        v-if="
-          workspace.announcementPriority.value === 'assertive' &&
-          workspace.liveAnnouncement.value !== workspace.bannerError.value?.message
-        "
-        class="status-text status-text--alert"
-        role="alert"
-        aria-live="assertive"
-      >
-        {{ workspace.liveAnnouncement.value }}
+      <span class="status-text status-text--alert" role="alert" aria-live="assertive">
+        {{ assertiveText }}
       </span>
-      <span v-else class="status-text" role="status" aria-live="polite">
-        {{
-          workspace.bannerError.value &&
-          workspace.liveAnnouncement.value === workspace.bannerError.value.message
-            ? "Action required — see error banner above."
-            : workspace.liveAnnouncement.value || "Ready."
-        }}
+      <span class="status-text" role="status" aria-live="polite">
+        {{ politeText }}
       </span>
     </div>
   </div>
@@ -89,6 +99,10 @@ defineProps<{ workspace: EditorWorkspace }>();
 .status-label {
   font-weight: 700;
   color: var(--color-text-primary);
+}
+
+.status-text:empty {
+  display: none;
 }
 
 .status-text--alert {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
+import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import type { EditorWorkspace } from "../state/useEditorWorkspace";
 import { trapFocusKeydown } from "./focusTrap";
 
@@ -7,6 +7,7 @@ const props = defineProps<{ workspace: EditorWorkspace }>();
 const panelRef = ref<HTMLElement | null>(null);
 const closeBtnRef = ref<HTMLButtonElement | null>(null);
 let previousFocus: HTMLElement | null = null;
+let keydownBound = false;
 
 const shortcuts: Array<{ keys: string; action: string }> = [
   { keys: "Tab / Shift+Tab", action: "Move focus across toolbar, palette, blocks, and fields" },
@@ -21,21 +22,10 @@ const shortcuts: Array<{ keys: string; action: string }> = [
   { keys: "Escape", action: "Close an open dialog or drawer and return focus" },
 ];
 
-watch(
-  () => props.workspace.isShortcutsOpen.value,
-  async (open) => {
-    if (open) {
-      previousFocus = document.activeElement as HTMLElement | null;
-      await nextTick();
-      closeBtnRef.value?.focus();
-    } else if (previousFocus) {
-      previousFocus.focus();
-      previousFocus = null;
-    }
-  },
-);
-
-function onKeydown(event: KeyboardEvent): void {
+function onDocumentKeydown(event: KeyboardEvent): void {
+  if (!props.workspace.isShortcutsOpen.value) {
+    return;
+  }
   if (event.key === "Escape") {
     event.preventDefault();
     event.stopPropagation();
@@ -44,16 +34,58 @@ function onKeydown(event: KeyboardEvent): void {
   }
   trapFocusKeydown(event, panelRef.value);
 }
+
+function bindDocumentKeydown(): void {
+  if (!keydownBound) {
+    document.addEventListener("keydown", onDocumentKeydown, true);
+    keydownBound = true;
+  }
+}
+
+function unbindDocumentKeydown(): void {
+  if (keydownBound) {
+    document.removeEventListener("keydown", onDocumentKeydown, true);
+    keydownBound = false;
+  }
+}
+
+watch(
+  () => props.workspace.isShortcutsOpen.value,
+  async (open, prevOpen) => {
+    if (open) {
+      if (!prevOpen) {
+        previousFocus = document.activeElement as HTMLElement | null;
+      }
+      bindDocumentKeydown();
+      await nextTick();
+      if (!props.workspace.isShortcutsOpen.value) {
+        return;
+      }
+      closeBtnRef.value?.focus();
+    } else {
+      unbindDocumentKeydown();
+      if (previousFocus?.isConnected) {
+        previousFocus.focus();
+      }
+      previousFocus = null;
+    }
+  },
+);
+
+onBeforeUnmount(() => {
+  unbindDocumentKeydown();
+});
 </script>
 
 <template>
-  <div v-if="workspace.isShortcutsOpen.value" class="dialog-backdrop" @keydown="onKeydown">
+  <div v-if="workspace.isShortcutsOpen.value" class="dialog-backdrop">
     <div
       ref="panelRef"
       class="dialog-panel"
       role="dialog"
       aria-modal="true"
       aria-labelledby="shortcuts-dialog-title"
+      tabindex="-1"
     >
       <h2 id="shortcuts-dialog-title" class="dialog-title">Keyboard shortcuts</h2>
       <p class="dialog-intro">

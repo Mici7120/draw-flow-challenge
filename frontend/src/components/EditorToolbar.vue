@@ -4,6 +4,7 @@ import type { EditorWorkspace } from "../state/useEditorWorkspace";
 
 const props = defineProps<{ workspace: EditorWorkspace }>();
 const nameInputRef = ref<HTMLInputElement | null>(null);
+const isSaving = ref(false);
 
 const zoomPercent = computed(() => `${Math.round(props.workspace.zoom.value * 100)}%`);
 
@@ -17,18 +18,28 @@ function onNameInput(event: Event): void {
 }
 
 async function handleSave(): Promise<void> {
-  const ok = await props.workspace.saveProgram();
-  if (!ok && props.workspace.nameError.value) {
-    await nextTick();
-    focusNameInput();
+  isSaving.value = true;
+  try {
+    const ok = await props.workspace.saveProgram();
+    if (!ok && props.workspace.nameError.value) {
+      await nextTick();
+      focusNameInput();
+    }
+  } finally {
+    isSaving.value = false;
   }
 }
 
 async function handleSaveAsNew(): Promise<void> {
-  const ok = await props.workspace.saveAsNewProgram();
-  if (!ok && props.workspace.nameError.value) {
-    await nextTick();
-    focusNameInput();
+  isSaving.value = true;
+  try {
+    const ok = await props.workspace.saveAsNewProgram();
+    if (!ok && props.workspace.nameError.value) {
+      await nextTick();
+      focusNameInput();
+    }
+  } finally {
+    isSaving.value = false;
   }
 }
 
@@ -84,9 +95,10 @@ defineExpose({ focusNameInput });
         type="button"
         class="btn-primary"
         :disabled="workspace.isBusy.value"
+        :aria-busy="isSaving ? 'true' : undefined"
         @click="handleSave"
       >
-        {{ workspace.isBusy.value ? "Saving…" : "Save" }}
+        {{ isSaving ? "Saving…" : "Save" }}
       </button>
       <button type="button" :disabled="workspace.isBusy.value" @click="handleSaveAsNew">
         Save As New
@@ -95,7 +107,11 @@ defineExpose({ focusNameInput });
 
     <div class="toolbar-view" role="group" aria-label="Canvas zoom controls">
       <button type="button" aria-label="Zoom out" @click="workspace.zoomOut()">−</button>
-      <button type="button" aria-label="Reset view" @click="workspace.resetView()">
+      <button
+        type="button"
+        :aria-label="`Reset view (${zoomPercent})`"
+        @click="workspace.resetView()"
+      >
         {{ zoomPercent }}
       </button>
       <button type="button" aria-label="Zoom in" @click="workspace.zoomIn()">+</button>

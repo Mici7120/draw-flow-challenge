@@ -3,7 +3,7 @@ const FOCUSABLE_SELECTOR =
 
 export function getFocusableElements(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => !el.hasAttribute("inert") && el.getAttribute("aria-hidden") !== "true",
+    (el) => !el.closest('[inert], [aria-hidden="true"], [hidden]'),
   );
 }
 
