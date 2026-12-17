@@ -246,5 +246,12 @@ describe("WorkspaceChrome components (T006)", () => {
     expect(cancelBtn).toHaveFocus();
     await user.keyboard("{Shift>}{Tab}{/Shift}");
     expect(discardBtn).toHaveFocus();
+
+    // Focusing dialog panel itself (tabindex=-1) and pressing Shift+Tab wraps inside dialog
+    const discardDialog = screen.getByRole("dialog", { name: /discard unsaved changes/i });
+    discardDialog.focus();
+    expect(discardDialog).toHaveFocus();
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(discardBtn).toHaveFocus();
   });
 });

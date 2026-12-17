@@ -21,7 +21,7 @@ export function trapFocusKeydown(event: KeyboardEvent, container: HTMLElement | 
   const active = document.activeElement as HTMLElement | null;
 
   if (event.shiftKey) {
-    if (!active || active === first || !container.contains(active)) {
+    if (!active || active === first || active === container || !container.contains(active)) {
       event.preventDefault();
       last.focus();
     }

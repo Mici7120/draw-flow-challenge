@@ -51,11 +51,13 @@ const politeText = computed(() => {
 
     <div class="status-bar">
       <span class="status-label">Status:</span>
-      <span class="status-text status-text--alert" role="alert" aria-live="assertive">
-        {{ assertiveText }}
-      </span>
-      <span class="status-text" role="status" aria-live="polite">
-        {{ politeText }}
+      <span class="status-messages">
+        <span class="status-text status-text--alert" role="alert" aria-live="assertive">
+          {{ assertiveText }}
+        </span>
+        <span class="status-text" role="status" aria-live="polite">
+          {{ politeText }}
+        </span>
       </span>
     </div>
   </div>
@@ -101,8 +103,8 @@ const politeText = computed(() => {
   color: var(--color-text-primary);
 }
 
-.status-text:empty {
-  display: none;
+.status-messages {
+  display: inline;
 }
 
 .status-text--alert {
