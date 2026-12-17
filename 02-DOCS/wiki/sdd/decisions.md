@@ -77,3 +77,17 @@
 - **decision:** Option 1 — open PR and leave open for human review.
 - **why:** Respects `REVIEW.md`'s always-human paths for sandbox/Dgraph/harness changes, respects `config.yaml`'s `ask-on-risk` delivery strategy above the 400-line budget, and gives the human owner final sign-off on the greenfield backend architecture.
 - **supersedes:** none
+
+---
+
+## D-0007 — Sub-spec 2 (`visual-node-editor`) contract approach and interaction boundaries
+- **date:** 2026-12-17
+- **context:** Sub-spec 2 defines the interactive visual node editor and program save/load workspace on top of Sub-spec 1's canonical program contract while keeping Sub-spec 3 (Live Code View & Run UI) cleanly decoupled.
+- **options considered:**
+  1. Approach 1 — Unified direct-manipulation canvas with inline block editing, 100% mouse-free keyboard authoring + keyboard port-wiring mode, collapsible Saved Programs drawer, starter `Start` block + unsaved-changes confirmation, `Save` + `Save As New`, live port/100-block guardrails, and Undo/Redo + Copy/Paste deferred out of v1.
+  2. Approach 2 — Minimal read-only canvas blocks with a dedicated side Inspector panel for editing fields and connections.
+  3. Approach 3 — Mouse-first visual canvas paired with a separate keyboard-only outline editor mode.
+- **decision:** Option 1 — Approach 1 (direct-manipulation canvas with inline editing, unified mouse+keyboard parity, and collapsible Saved Programs drawer), keeping Stage 2 gated and running Stages 3–5 in autopilot after spec approval and `clarify`.
+- **why:** Preserves direct manipulation for learners without eye-jumping, avoids dual-model divergence between mouse and keyboard users, leaves clean horizontal space for Sub-spec 3's Live Python & Output panel, and aligns live guardrails with Sub-spec 1's permissive draft save contract.
+- **supersedes:** none
+

@@ -23,6 +23,7 @@
 | Spec | Path | Summary |
 |------|------|---------|
 | Program model, persistence & sandboxed execution | `02-DOCS/wiki/sdd/specs/program-model-and-execution.md` | Sub-spec 1 of 3 — visual program contract, Python translation, persistence, and sandboxed execution |
+| Visual node editor | `02-DOCS/wiki/sdd/specs/visual-node-editor.md` | Sub-spec 2 of 3 — interactive visual block editor, full mouse/keyboard operability, live wiring guardrails, and save/load workspace |
 
 ### Plans (`sdd/plans/`)
 
