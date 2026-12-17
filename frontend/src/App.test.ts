@@ -73,12 +73,13 @@ function createTestClient(initial: Program[] = []): {
 }
 
 describe("App full workspace integration (T008)", () => {
-  it("renders initial workspace (starter Start, collapsed drawer, landmarks) with zero axe-core violations (AC-1, AC-11)", async () => {
+  it("renders initial workspace (starter Start, collapsed drawer, focusable main landmark) with zero axe-core violations (AC-1, AC-11)", async () => {
     const { client } = createTestClient();
     const { container } = render(App, { props: { client } });
 
     expect(screen.getByRole("banner")).toBeInTheDocument();
-    expect(screen.getByRole("main")).toBeInTheDocument();
+    const main = screen.getByRole("main");
+    expect(main).toHaveAttribute("tabindex", "-1");
     expect(screen.getByRole("complementary", { name: /block palette/i })).toBeInTheDocument();
     expect(screen.queryByRole("complementary", { name: /saved programs/i })).toBeNull();
     expect(screen.getByText(/1\s*\/\s*100/)).toBeInTheDocument();
@@ -93,20 +94,24 @@ describe("App full workspace integration (T008)", () => {
     expect(results.violations).toEqual([]);
   });
 
-  it("completes a 100% mouse-free keyboard authoring, wiring, save, and drawer load journey (AC-4, AC-7, AC-8)", async () => {
+  it("completes a 100% mouse-free keyboard authoring, nudge, wire/disconnect, delete, save, New, and drawer reload journey + populated axe scan (AC-4, AC-7, AC-8, AC-11)", async () => {
     const user = userEvent.setup();
     const { client, store, spies } = createTestClient();
-    render(App, { props: { client } });
+    const { container } = render(App, { props: { client } });
 
-    // 1. Add Output and Number blocks using keyboard Enter only (zero clicks)
+    // 1. Add Output, Number, and a temporary Variable block using keyboard Enter only (zero clicks)
     const addOutputBtn = screen.getByRole("button", { name: /add output block/i });
     addOutputBtn.focus();
     await user.keyboard("{Enter}");
     const outputCard = await screen.findByRole("group", { name: /^output block/i });
     expect(outputCard).toHaveFocus();
 
-    // Nudge Output block with ArrowRight (+16px)
+    // Nudge Output block (+16px right, +48px down via Shift+ArrowDown)
     await user.keyboard("{ArrowRight}");
+    await user.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    expect(within(screen.getByRole("main")).getByRole("status")).toHaveTextContent(
+      /moved output to \(376, 168\)/i,
+    );
 
     const addNumberBtn = screen.getByRole("button", { name: /add number block/i });
     addNumberBtn.focus();
@@ -119,12 +124,32 @@ describe("App full workspace integration (T008)", () => {
     numInput.focus();
     await user.keyboard("42");
 
-    // 2. Cycle to Start block via "]" and wire Start.next -> Output.in using "c" dialog
+    // Add a temporary Variable block and delete it via Delete key -> focus moves to a surviving block card
+    const addVarBtn = screen.getByRole("button", { name: /add variable block/i });
+    addVarBtn.focus();
+    await user.keyboard("{Enter}");
+    const varCard = await screen.findByRole("group", { name: /^variable block/i });
+    expect(varCard).toHaveFocus();
+    await user.keyboard("{Delete}");
+    await nextTick();
+    await nextTick();
+    expect(screen.queryByRole("group", { name: /^variable block/i })).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect((document.activeElement as HTMLElement | null)?.classList.contains("block-card")).toBe(
+      true,
+    );
+
+    // 2. Cycle forward "]" and backward "[" to verify bidirectional cycling and land on Start block
+    const startCard = screen.getByRole("group", { name: /^start block/i });
     numberCard.focus();
     await user.keyboard("]");
-    const startCard = screen.getByRole("group", { name: /^start block/i });
+    expect(startCard).toHaveFocus();
+    await user.keyboard("[[");
+    expect(numberCard).toHaveFocus();
+    await user.keyboard("]");
     expect(startCard).toHaveFocus();
 
+    // 3. Connect Start.next -> Output.in via "c" dialog, disconnect it via Disconnect, then reconnect
     await user.keyboard("c");
     expect(
       await screen.findByRole("dialog", { name: /connect & disconnect ports/i }),
@@ -132,16 +157,24 @@ describe("App full workspace integration (T008)", () => {
     const connectBtn = screen.getByRole("button", { name: /^connect$/i });
     connectBtn.focus();
     await user.keyboard("{Enter}");
+    const disconnectBtn = await screen.findByRole("button", { name: /disconnect/i });
+    disconnectBtn.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("button", { name: /disconnect/i })).toBeNull();
+    // Reconnect before closing dialog
+    const reconnectBtn = screen.getByRole("button", { name: /^connect$/i });
+    reconnectBtn.focus();
+    await user.keyboard("{Enter}");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: /connect & disconnect ports/i })).toBeNull();
 
-    // 3. Name the program (including "?" and "c" characters to prove shortcuts don't hijack typing)
+    // 4. Name the program (including "?" and "c" characters to prove shortcuts don't hijack typing)
     const nameInput = screen.getByLabelText(/program name/i);
     nameInput.focus();
     await user.keyboard("Keyboard? Check");
     expect(screen.queryByRole("dialog", { name: /keyboard shortcuts/i })).toBeNull();
 
-    // 4. Save via Ctrl+S
+    // 5. Save via Ctrl+S and assert exact persisted positions, values, and edges
     await user.keyboard("{Control>}s{/Control}");
     await nextTick();
     expect(spies.createProgram).toHaveBeenCalledTimes(1);
@@ -149,22 +182,43 @@ describe("App full workspace integration (T008)", () => {
     expect(saved.name).toBe("Keyboard? Check");
     expect(saved.graph.nodes).toHaveLength(3);
     expect(saved.graph.edges).toHaveLength(1);
+    expect(saved.graph.nodes.find((n) => n.kind === "output")?.position).toEqual({
+      x: 376,
+      y: 168,
+    });
     expect(saved.graph.nodes.find((n) => n.kind === "number")?.data.value).toBe(42);
     expect(screen.queryByText(/unsaved/i)).toBeNull();
 
-    // 5. Toggle Saved Programs drawer via Ctrl+O and load via Enter
+    // 6. Reset to New (clean, no confirmation prompt) -> verify canvas resets to 1 block
+    const newBtn = screen.getByRole("button", { name: /^new$/i });
+    newBtn.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getByText(/1\s*\/\s*100/)).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: /^number block/i })).toBeNull();
+
+    // 7. Toggle Saved Programs drawer via Ctrl+O, run axe-core on populated+drawer state, and load via Enter
     await user.keyboard("{Control>}o{/Control}");
     const drawer = await screen.findByRole("complementary", { name: /saved programs/i });
     const savedBtn = within(drawer).getByRole("button", { name: /keyboard\? check/i });
     savedBtn.focus();
     await user.keyboard("{Enter}");
     expect(spies.getProgram).toHaveBeenCalledWith(saved.id);
+    const restoredNumberCard = await screen.findByRole("group", { name: /^number block/i });
+    expect(within(restoredNumberCard).getByLabelText(/numeric value/i)).toHaveValue("42");
+    expect(screen.getByText(/3\s*\/\s*100/)).toBeInTheDocument();
+
+    const populatedAxe = await axe.run(container, {
+      rules: {
+        "color-contrast": { enabled: false },
+      },
+    });
+    expect(populatedAxe.violations).toEqual([]);
   });
 
-  it("enforces beforeunload dirty guard, input-safe ? shortcuts help, and Ctrl+S blank-name focus (AC-9, AC-10, AC-11)", async () => {
+  it("enforces beforeunload dirty guard, modal shortcut isolation, ? toggle-close, Ctrl+S blank-name focus, and unmount cleanup (AC-9, AC-10, AC-11)", async () => {
     const user = userEvent.setup();
     const { client } = createTestClient();
-    render(App, { props: { client } });
+    const { unmount } = render(App, { props: { client } });
 
     // Clean state: beforeunload is NOT prevented
     const cleanUnload = new Event("beforeunload", { cancelable: true });
@@ -185,12 +239,21 @@ describe("App full workspace integration (T008)", () => {
     window.dispatchEvent(dirtyUnload);
     expect(dirtyUnload.defaultPrevented).toBe(true);
 
-    // Pressing "?" outside inputs opens Keyboard Shortcuts dialog, Escape dismisses
+    // Pressing "?" outside inputs opens Keyboard Shortcuts dialog; Ctrl+O / Ctrl+S are blocked while modal is open
     const varCard = await screen.findByRole("group", { name: /^variable block/i });
     varCard.focus();
     await user.keyboard("?");
     expect(await screen.findByRole("dialog", { name: /keyboard shortcuts/i })).toBeInTheDocument();
-    await user.keyboard("{Escape}");
+    await user.keyboard("{Control>}o{/Control}");
+    expect(screen.queryByRole("complementary", { name: /saved programs/i })).toBeNull();
+    // Pressing "?" again toggles the shortcuts dialog closed
+    await user.keyboard("?");
     expect(screen.queryByRole("dialog", { name: /keyboard shortcuts/i })).toBeNull();
+
+    // Unmounting cleans up window keydown and beforeunload listeners
+    unmount();
+    const afterUnmountUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(afterUnmountUnload);
+    expect(afterUnmountUnload.defaultPrevented).toBe(false);
   });
 });

@@ -41,7 +41,25 @@ function isAnyModalOpen(): boolean {
 async function onGlobalKeydown(event: KeyboardEvent): Promise<void> {
   const mod = event.ctrlKey || event.metaKey;
 
-  if (mod && !event.altKey && event.key.toLowerCase() === "s") {
+  if (
+    event.key === "?" &&
+    workspace.isShortcutsOpen.value &&
+    workspace.pendingDiscard.value === null &&
+    workspace.wiringSession.value === null &&
+    !isEditableTarget(event.target) &&
+    !mod &&
+    !event.altKey
+  ) {
+    event.preventDefault();
+    workspace.closeShortcuts();
+    return;
+  }
+
+  if (isAnyModalOpen()) {
+    return;
+  }
+
+  if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s") {
     event.preventDefault();
     const ok = await workspace.saveProgram();
     if (!ok && workspace.nameError.value) {
@@ -51,13 +69,13 @@ async function onGlobalKeydown(event: KeyboardEvent): Promise<void> {
     return;
   }
 
-  if (mod && !event.altKey && event.key.toLowerCase() === "o") {
+  if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "o") {
     event.preventDefault();
     await workspace.toggleDrawer();
     return;
   }
 
-  if (isAnyModalOpen() || isEditableTarget(event.target) || mod || event.altKey) {
+  if (isEditableTarget(event.target) || mod || event.altKey) {
     return;
   }
 
@@ -110,7 +128,7 @@ onBeforeUnmount(() => {
     <div class="workspace-body">
       <BlockPalette :workspace="workspace" />
 
-      <main id="main-canvas" class="workspace-main">
+      <main id="main-canvas" tabindex="-1" class="workspace-main">
         <DrawflowCanvas ref="canvasRef" :workspace="workspace" />
         <StatusAnnouncementBar :workspace="workspace" />
       </main>
