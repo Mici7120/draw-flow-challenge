@@ -1,0 +1,690 @@
+import { computed, ref, type ComputedRef, type Ref } from "vue";
+import { ClientError, type ProgramApiClient } from "../api/programClient";
+import {
+  canAddBlock,
+  formatNodeSummary,
+  nextNonOverlappingPosition,
+  validateConnection,
+  validateProgramName,
+} from "../domain/guardrails";
+import {
+  BLOCK_CATALOG,
+  MAX_NODES,
+  type Graph,
+  type GraphNode,
+  type NodeData,
+  type NodeKind,
+  type Position,
+  type ProgramSummary,
+  createDefaultNode,
+  createEdgeId,
+  createStarterGraph,
+} from "../domain/programModel";
+
+export interface BannerError {
+  message: string;
+  canRetry: boolean;
+}
+
+export type PendingDiscard =
+  { kind: "new" } | { kind: "load"; programId: string; programName?: string };
+
+export interface WiringSession {
+  nodeId: string;
+}
+
+export interface EditorWorkspace {
+  programId: Ref<string | null>;
+  programName: Ref<string>;
+  graph: Ref<Graph>;
+  isDirty: ComputedRef<boolean>;
+  selectedNodeId: Ref<string | null>;
+  zoom: Ref<number>;
+  pan: Ref<Position>;
+  savedPrograms: Ref<ProgramSummary[]>;
+  isDrawerOpen: Ref<boolean>;
+  isLoadingList: Ref<boolean>;
+  isBusy: Ref<boolean>;
+  nameError: Ref<string | null>;
+  bannerError: Ref<BannerError | null>;
+  liveAnnouncement: Ref<string>;
+  announcementPriority: Ref<"polite" | "assertive">;
+  pendingDiscard: Ref<PendingDiscard | null>;
+  isShortcutsOpen: Ref<boolean>;
+  wiringSession: Ref<WiringSession | null>;
+  blockCount: ComputedRef<number>;
+  canAddMore: ComputedRef<boolean>;
+  hasStartBlock: ComputedRef<boolean>;
+  addBlock(kind: NodeKind, pos?: Position): GraphNode | null;
+  updateNodeData(nodeId: string, patch: Partial<NodeData>): void;
+  moveNode(nodeId: string, pos: Position): void;
+  nudgeSelectedNode(dx: number, dy: number): void;
+  deleteNode(nodeId: string): void;
+  connectPorts(sourceId: string, sourcePort: string, targetId: string, targetPort: string): boolean;
+  disconnectEdge(edgeId: string): void;
+  disconnectPorts(sourceId: string, sourcePort: string, targetId: string, targetPort: string): void;
+  selectNode(nodeId: string | null): void;
+  cycleFocusNode(direction: 1 | -1): void;
+  openWiringSession(nodeId: string): void;
+  closeWiringSession(): void;
+  setProgramName(name: string): void;
+  requestNewProgram(): Promise<void>;
+  requestLoadProgram(id: string): Promise<void>;
+  confirmDiscard(): Promise<void>;
+  cancelDiscard(): void;
+  saveProgram(): Promise<boolean>;
+  saveAsNewProgram(): Promise<boolean>;
+  toggleDrawer(): Promise<void>;
+  openDrawer(): Promise<void>;
+  closeDrawer(): void;
+  refreshSavedPrograms(): Promise<void>;
+  zoomIn(): void;
+  zoomOut(): void;
+  resetView(): void;
+  setPan(pos: Position): void;
+  openShortcuts(): void;
+  closeShortcuts(): void;
+  retryBannerAction(): Promise<void>;
+  dismissBannerError(): void;
+  shouldWarnBeforeUnload(): boolean;
+}
+
+const MIN_ZOOM = 0.5;
+const MAX_ZOOM = 2.0;
+const ZOOM_STEP = 0.1;
+
+function clampZoom(value: number): number {
+  const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+function toSafeClientError(err: unknown): ClientError {
+  if (err instanceof ClientError) {
+    return err;
+  }
+  return new ClientError({
+    kind: "server",
+    code: "unexpected_error",
+    message: "Something went wrong while contacting the program service. Please try again.",
+  });
+}
+
+function cloneGraph(g: Graph): Graph {
+  return {
+    nodes: g.nodes.map((n) => ({
+      id: n.id,
+      kind: n.kind,
+      data: { ...n.data },
+      ...(n.position ? { position: { x: n.position.x, y: n.position.y } } : {}),
+    })),
+    edges: g.edges.map((e) => ({ ...e })),
+  };
+}
+
+export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
+  const starter = createStarterGraph();
+
+  const programId = ref<string | null>(null);
+  const programName = ref("");
+  const cleanProgramName = ref("");
+  const graph = ref<Graph>(starter);
+  const graphDirty = ref(false);
+  const selectedNodeId = ref<string | null>(starter.nodes[0]?.id ?? null);
+  const zoom = ref(1);
+  const pan = ref<Position>({ x: 0, y: 0 });
+  const savedPrograms = ref<ProgramSummary[]>([]);
+  const isDrawerOpen = ref(false);
+  const isLoadingList = ref(false);
+  const isBusy = ref(false);
+  const nameError = ref<string | null>(null);
+  const bannerError = ref<BannerError | null>(null);
+  const liveAnnouncement = ref("");
+  const announcementPriority = ref<"polite" | "assertive">("polite");
+  const pendingDiscard = ref<PendingDiscard | null>(null);
+  const isShortcutsOpen = ref(false);
+  const wiringSession = ref<WiringSession | null>(null);
+
+  let retryHandler: (() => Promise<void>) | null = null;
+  let idSeq = 2;
+
+  const isDirty = computed(() => graphDirty.value || programName.value !== cleanProgramName.value);
+  const blockCount = computed(() => graph.value.nodes.length);
+  const canAddMore = computed(() => graph.value.nodes.length < MAX_NODES);
+  const hasStartBlock = computed(() => graph.value.nodes.some((n) => n.kind === "start"));
+
+  function announce(message: string, priority: "polite" | "assertive" = "polite"): void {
+    announcementPriority.value = priority;
+    liveAnnouncement.value = message;
+  }
+
+  function setBanner(message: string, retry?: () => Promise<void>): void {
+    retryHandler = retry ?? null;
+    bannerError.value = { message, canRetry: Boolean(retry) };
+    announce(message, "assertive");
+  }
+
+  function dismissBannerError(): void {
+    retryHandler = null;
+    bannerError.value = null;
+  }
+
+  function nextNodeId(kind: NodeKind): string {
+    const existing = new Set(graph.value.nodes.map((n) => n.id));
+    let candidate = `${kind}-${idSeq}`;
+    while (existing.has(candidate)) {
+      idSeq += 1;
+      candidate = `${kind}-${idSeq}`;
+    }
+    idSeq += 1;
+    return candidate;
+  }
+
+  function addBlock(kind: NodeKind, pos?: Position): GraphNode | null {
+    const check = canAddBlock(graph.value, kind);
+    if (!check.ok) {
+      announce(check.message, "assertive");
+      return null;
+    }
+
+    const position =
+      pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)
+        ? { x: Math.round(pos.x), y: Math.round(pos.y) }
+        : nextNonOverlappingPosition(graph.value);
+
+    const node = createDefaultNode(kind, nextNodeId(kind), position);
+    graph.value = {
+      nodes: [...graph.value.nodes, node],
+      edges: graph.value.edges,
+    };
+    selectedNodeId.value = node.id;
+    graphDirty.value = true;
+    announce(
+      `Added ${BLOCK_CATALOG[kind].label} block (${graph.value.nodes.length} of ${MAX_NODES}).`,
+    );
+    return node;
+  }
+
+  function updateNodeData(nodeId: string, patch: Partial<NodeData>): void {
+    const idx = graph.value.nodes.findIndex((n) => n.id === nodeId);
+    if (idx < 0) {
+      return;
+    }
+    const current = graph.value.nodes[idx]!;
+    const nextData: NodeData = { ...current.data };
+
+    for (const [key, val] of Object.entries(patch) as Array<
+      [keyof NodeData, NodeData[keyof NodeData]]
+    >) {
+      if (val === undefined) {
+        delete nextData[key];
+      } else if (typeof val === "number") {
+        if (Number.isFinite(val)) {
+          (nextData as Record<string, unknown>)[key] = val;
+        }
+      } else {
+        (nextData as Record<string, unknown>)[key] = val;
+      }
+    }
+
+    const updatedNodes = [...graph.value.nodes];
+    updatedNodes[idx] = { ...current, data: nextData };
+    graph.value = {
+      nodes: updatedNodes,
+      edges: graph.value.edges,
+    };
+    graphDirty.value = true;
+  }
+
+  function moveNode(nodeId: string, pos: Position): void {
+    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
+      return;
+    }
+    const idx = graph.value.nodes.findIndex((n) => n.id === nodeId);
+    if (idx < 0) {
+      return;
+    }
+    const current = graph.value.nodes[idx]!;
+    const nextPos: Position = { x: Math.round(pos.x), y: Math.round(pos.y) };
+    if (current.position && current.position.x === nextPos.x && current.position.y === nextPos.y) {
+      return;
+    }
+    const updatedNodes = [...graph.value.nodes];
+    updatedNodes[idx] = { ...current, position: nextPos };
+    graph.value = {
+      nodes: updatedNodes,
+      edges: graph.value.edges,
+    };
+    graphDirty.value = true;
+  }
+
+  function nudgeSelectedNode(dx: number, dy: number): void {
+    if (!selectedNodeId.value) {
+      return;
+    }
+    const node = graph.value.nodes.find((n) => n.id === selectedNodeId.value);
+    if (!node) {
+      return;
+    }
+    const curX = node.position?.x ?? 0;
+    const curY = node.position?.y ?? 0;
+    const nextPos = { x: Math.round(curX + dx), y: Math.round(curY + dy) };
+    moveNode(node.id, nextPos);
+    announce(`Moved ${BLOCK_CATALOG[node.kind].label} to (${nextPos.x}, ${nextPos.y}).`);
+  }
+
+  function deleteNode(nodeId: string): void {
+    const idx = graph.value.nodes.findIndex((n) => n.id === nodeId);
+    if (idx < 0) {
+      return;
+    }
+    const removed = graph.value.nodes[idx]!;
+    const remainingNodes = graph.value.nodes.filter((n) => n.id !== nodeId);
+    const remainingEdges = graph.value.edges.filter(
+      (e) => e.source !== nodeId && e.target !== nodeId,
+    );
+
+    graph.value = {
+      nodes: remainingNodes,
+      edges: remainingEdges,
+    };
+
+    if (wiringSession.value?.nodeId === nodeId) {
+      wiringSession.value = null;
+    }
+
+    if (selectedNodeId.value === nodeId) {
+      const neighbor = remainingNodes[idx] ?? remainingNodes[idx - 1] ?? null;
+      selectedNodeId.value = neighbor ? neighbor.id : null;
+    }
+
+    graphDirty.value = true;
+    announce(`Deleted ${BLOCK_CATALOG[removed.kind].label} block.`);
+  }
+
+  function connectPorts(
+    sourceId: string,
+    sourcePort: string,
+    targetId: string,
+    targetPort: string,
+  ): boolean {
+    const check = validateConnection(graph.value, {
+      source: sourceId,
+      source_port: sourcePort,
+      target: targetId,
+      target_port: targetPort,
+    });
+    if (!check.ok) {
+      announce(check.message, "assertive");
+      return false;
+    }
+
+    const edge = {
+      id: createEdgeId(sourceId, sourcePort, targetId, targetPort),
+      source: sourceId,
+      source_port: sourcePort,
+      target: targetId,
+      target_port: targetPort,
+    };
+    graph.value = {
+      nodes: graph.value.nodes,
+      edges: [...graph.value.edges, edge],
+    };
+    graphDirty.value = true;
+
+    const srcNode = graph.value.nodes.find((n) => n.id === sourceId);
+    const tgtNode = graph.value.nodes.find((n) => n.id === targetId);
+    const srcLabel = srcNode ? BLOCK_CATALOG[srcNode.kind].label : sourceId;
+    const tgtLabel = tgtNode ? BLOCK_CATALOG[tgtNode.kind].label : targetId;
+    announce(`Connected ${srcLabel} (${sourcePort}) to ${tgtLabel} (${targetPort}).`);
+    return true;
+  }
+
+  function disconnectEdge(edgeId: string): void {
+    const before = graph.value.edges.length;
+    const remaining = graph.value.edges.filter((e) => e.id !== edgeId);
+    if (remaining.length === before) {
+      return;
+    }
+    graph.value = {
+      nodes: graph.value.nodes,
+      edges: remaining,
+    };
+    graphDirty.value = true;
+    announce("Disconnected wire.");
+  }
+
+  function disconnectPorts(
+    sourceId: string,
+    sourcePort: string,
+    targetId: string,
+    targetPort: string,
+  ): void {
+    const edge = graph.value.edges.find(
+      (e) =>
+        e.source === sourceId &&
+        e.source_port === sourcePort &&
+        e.target === targetId &&
+        e.target_port === targetPort,
+    );
+    if (edge) {
+      disconnectEdge(edge.id);
+    }
+  }
+
+  function selectNode(nodeId: string | null): void {
+    if (nodeId === null) {
+      selectedNodeId.value = null;
+      return;
+    }
+    const found = graph.value.nodes.find((n) => n.id === nodeId);
+    if (!found) {
+      return;
+    }
+    selectedNodeId.value = found.id;
+  }
+
+  function cycleFocusNode(direction: 1 | -1): void {
+    const nodes = graph.value.nodes;
+    if (nodes.length === 0) {
+      selectedNodeId.value = null;
+      return;
+    }
+    const currentIdx = nodes.findIndex((n) => n.id === selectedNodeId.value);
+    const nextIdx = currentIdx < 0 ? 0 : (currentIdx + direction + nodes.length) % nodes.length;
+    const nextNode = nodes[nextIdx]!;
+    selectedNodeId.value = nextNode.id;
+    announce(`Focused ${formatNodeSummary(nextNode)}.`);
+  }
+
+  function openWiringSession(nodeId: string): void {
+    if (!graph.value.nodes.some((n) => n.id === nodeId)) {
+      return;
+    }
+    selectedNodeId.value = nodeId;
+    wiringSession.value = { nodeId };
+  }
+
+  function closeWiringSession(): void {
+    wiringSession.value = null;
+  }
+
+  function setProgramName(name: string): void {
+    programName.value = name;
+    if (nameError.value !== null) {
+      nameError.value = null;
+    }
+  }
+
+  function resetToNewProgram(): void {
+    const fresh = createStarterGraph();
+    programId.value = null;
+    programName.value = "";
+    cleanProgramName.value = "";
+    graph.value = fresh;
+    graphDirty.value = false;
+    selectedNodeId.value = fresh.nodes[0]?.id ?? null;
+    wiringSession.value = null;
+    nameError.value = null;
+    dismissBannerError();
+    announce("Started a new program with a starter Start block.");
+  }
+
+  async function refreshSavedPrograms(): Promise<void> {
+    isLoadingList.value = true;
+    try {
+      const list = await client.listPrograms();
+      savedPrograms.value = list;
+    } catch (err) {
+      const ce = toSafeClientError(err);
+      setBanner(ce.message, () => refreshSavedPrograms());
+    } finally {
+      isLoadingList.value = false;
+    }
+  }
+
+  async function executeLoadProgram(id: string): Promise<void> {
+    if (isBusy.value) {
+      return;
+    }
+    isBusy.value = true;
+    try {
+      const loaded = await client.getProgram(id);
+      const cloned = cloneGraph(loaded.graph);
+      programId.value = loaded.id;
+      programName.value = loaded.name;
+      cleanProgramName.value = loaded.name;
+      graph.value = cloned;
+      graphDirty.value = false;
+      selectedNodeId.value = cloned.nodes[0]?.id ?? null;
+      wiringSession.value = null;
+      nameError.value = null;
+      dismissBannerError();
+      announce(`Loaded program "${loaded.name}".`);
+    } catch (err) {
+      const ce = toSafeClientError(err);
+      if (ce.kind === "not_found") {
+        setBanner(ce.message);
+        await refreshSavedPrograms();
+      } else {
+        setBanner(ce.message, () => executeLoadProgram(id));
+      }
+    } finally {
+      isBusy.value = false;
+    }
+  }
+
+  async function requestNewProgram(): Promise<void> {
+    if (isBusy.value) {
+      return;
+    }
+    if (isDirty.value) {
+      pendingDiscard.value = { kind: "new" };
+      return;
+    }
+    resetToNewProgram();
+  }
+
+  async function requestLoadProgram(id: string): Promise<void> {
+    if (isBusy.value) {
+      return;
+    }
+    if (isDirty.value) {
+      const summary = savedPrograms.value.find((p) => p.id === id);
+      pendingDiscard.value = { kind: "load", programId: id, programName: summary?.name };
+      return;
+    }
+    await executeLoadProgram(id);
+  }
+
+  async function confirmDiscard(): Promise<void> {
+    const pending = pendingDiscard.value;
+    if (!pending) {
+      return;
+    }
+    pendingDiscard.value = null;
+    if (pending.kind === "new") {
+      resetToNewProgram();
+      return;
+    }
+    await executeLoadProgram(pending.programId);
+  }
+
+  function cancelDiscard(): void {
+    pendingDiscard.value = null;
+    announce("Kept current unsaved edits.");
+  }
+
+  async function performSave(asNew: boolean): Promise<boolean> {
+    if (isBusy.value) {
+      return false;
+    }
+    const nameCheck = validateProgramName(programName.value);
+    if (!nameCheck.ok) {
+      nameError.value = nameCheck.message;
+      announce(nameCheck.message, "assertive");
+      return false;
+    }
+
+    nameError.value = null;
+    isBusy.value = true;
+    const payloadGraph = cloneGraph(graph.value);
+
+    try {
+      const saved =
+        asNew || programId.value === null
+          ? await client.createProgram(nameCheck.trimmed, payloadGraph)
+          : await client.updateProgram(programId.value, nameCheck.trimmed, payloadGraph);
+
+      programId.value = saved.id;
+      programName.value = saved.name;
+      cleanProgramName.value = saved.name;
+      graphDirty.value = false;
+      dismissBannerError();
+      announce(asNew ? `Saved new copy "${saved.name}".` : `Saved program "${saved.name}".`);
+
+      // Best-effort refresh of Saved Programs so newly saved program appears at top.
+      try {
+        savedPrograms.value = await client.listPrograms();
+      } catch {
+        // Keep save success intact even if list refresh fails momentarily.
+      }
+      return true;
+    } catch (err) {
+      const ce = toSafeClientError(err);
+      if (ce.kind === "validation") {
+        setBanner(ce.message);
+      } else {
+        setBanner(ce.message, async () => {
+          await performSave(asNew);
+        });
+      }
+      return false;
+    } finally {
+      isBusy.value = false;
+    }
+  }
+
+  async function saveProgram(): Promise<boolean> {
+    return performSave(false);
+  }
+
+  async function saveAsNewProgram(): Promise<boolean> {
+    return performSave(true);
+  }
+
+  async function openDrawer(): Promise<void> {
+    isDrawerOpen.value = true;
+    await refreshSavedPrograms();
+  }
+
+  function closeDrawer(): void {
+    isDrawerOpen.value = false;
+  }
+
+  async function toggleDrawer(): Promise<void> {
+    if (isDrawerOpen.value) {
+      closeDrawer();
+    } else {
+      await openDrawer();
+    }
+  }
+
+  function zoomIn(): void {
+    zoom.value = clampZoom(zoom.value + ZOOM_STEP);
+    announce(`Zoom set to ${Math.round(zoom.value * 100)}%.`);
+  }
+
+  function zoomOut(): void {
+    zoom.value = clampZoom(zoom.value - ZOOM_STEP);
+    announce(`Zoom set to ${Math.round(zoom.value * 100)}%.`);
+  }
+
+  function resetView(): void {
+    zoom.value = 1;
+    pan.value = { x: 0, y: 0 };
+    announce("Reset canvas view to 100%.");
+  }
+
+  function setPan(pos: Position): void {
+    if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
+      return;
+    }
+    pan.value = { x: Math.round(pos.x), y: Math.round(pos.y) };
+  }
+
+  function openShortcuts(): void {
+    isShortcutsOpen.value = true;
+  }
+
+  function closeShortcuts(): void {
+    isShortcutsOpen.value = false;
+  }
+
+  async function retryBannerAction(): Promise<void> {
+    const fn = retryHandler;
+    if (!fn) {
+      return;
+    }
+    await fn();
+  }
+
+  function shouldWarnBeforeUnload(): boolean {
+    return isDirty.value;
+  }
+
+  return {
+    programId,
+    programName,
+    graph,
+    isDirty,
+    selectedNodeId,
+    zoom,
+    pan,
+    savedPrograms,
+    isDrawerOpen,
+    isLoadingList,
+    isBusy,
+    nameError,
+    bannerError,
+    liveAnnouncement,
+    announcementPriority,
+    pendingDiscard,
+    isShortcutsOpen,
+    wiringSession,
+    blockCount,
+    canAddMore,
+    hasStartBlock,
+    addBlock,
+    updateNodeData,
+    moveNode,
+    nudgeSelectedNode,
+    deleteNode,
+    connectPorts,
+    disconnectEdge,
+    disconnectPorts,
+    selectNode,
+    cycleFocusNode,
+    openWiringSession,
+    closeWiringSession,
+    setProgramName,
+    requestNewProgram,
+    requestLoadProgram,
+    confirmDiscard,
+    cancelDiscard,
+    saveProgram,
+    saveAsNewProgram,
+    toggleDrawer,
+    openDrawer,
+    closeDrawer,
+    refreshSavedPrograms,
+    zoomIn,
+    zoomOut,
+    resetView,
+    setPan,
+    openShortcuts,
+    closeShortcuts,
+    retryBannerAction,
+    dismissBannerError,
+    shouldWarnBeforeUnload,
+  };
+}

@@ -19,6 +19,8 @@ slug: visual-node-editor
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | T001 | `662f41e` | `05bc2d9` | 1 | pass (smoke) | 1 (`APPROVE`) | done | Vue 3 + strict TS + Vite `/api` proxy + DrawFlow + ESLint/Prettier + Vitest + `verify.sh` + `config.yaml` recalibrated |
 | T002 | `05bc2d9` | `5ed66da` | 1 | red→green (14→0 fail) | 1 (`APPROVE`) | done | `programModel.ts` + `guardrails.ts`, 97.02% coverage, Sub-spec 1 parity verified |
+| T003 | `5ed66da` | `4af79e9` | 1 | red→green (5→0 fail) | 1 (`APPROVE`) | done | `drawflowCodec.ts` lossless round-trip incl. real DrawFlow import/export, 94.64% domain coverage |
+| T004 | `4af79e9` | `ee0d575` | 1 | red→green (3→0 fail) | 2 (`APPROVE`) | done | `HttpProgramClient` + hardened error/details sanitization, ID guard, non-object JSON guard |
 
 ## Decision queue
 

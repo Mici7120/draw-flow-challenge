@@ -1,0 +1,345 @@
+import { describe, expect, it, vi } from "vitest";
+import { ClientError, type ProgramApiClient } from "../api/programClient";
+import { type Graph, MAX_NODES, type Program, type ProgramSummary } from "../domain/programModel";
+import { useEditorWorkspace } from "./useEditorWorkspace";
+
+function createInMemoryClient(initial: Program[] = []): {
+  client: ProgramApiClient;
+  store: Map<string, Program>;
+  spies: {
+    listPrograms: ReturnType<typeof vi.fn>;
+    getProgram: ReturnType<typeof vi.fn>;
+    createProgram: ReturnType<typeof vi.fn>;
+    updateProgram: ReturnType<typeof vi.fn>;
+  };
+} {
+  const store = new Map<string, Program>();
+  let idSeq = 1;
+  let clockSeq = 1;
+  for (const p of initial) {
+    store.set(p.id, structuredClone(p));
+  }
+
+  const listPrograms = vi.fn(async (): Promise<ProgramSummary[]> => {
+    return [...store.values()]
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+      .map(({ id, name, created_at, updated_at }) => ({ id, name, created_at, updated_at }));
+  });
+
+  const getProgram = vi.fn(async (id: string): Promise<Program> => {
+    const found = store.get(id);
+    if (!found) {
+      throw new ClientError({
+        kind: "not_found",
+        code: "not_found",
+        message: "That saved program could not be found.",
+        status: 404,
+      });
+    }
+    return structuredClone(found);
+  });
+
+  const createProgram = vi.fn(async (name: string, graph: Graph): Promise<Program> => {
+    const now = new Date(Date.UTC(2026, 11, 17, 12, clockSeq++, 0)).toISOString();
+    const prog: Program = {
+      id: `prog-${idSeq++}`,
+      name,
+      graph: structuredClone(graph),
+      created_at: now,
+      updated_at: now,
+    };
+    store.set(prog.id, structuredClone(prog));
+    return structuredClone(prog);
+  });
+
+  const updateProgram = vi.fn(async (id: string, name: string, graph: Graph): Promise<Program> => {
+    const existing = store.get(id);
+    if (!existing) {
+      throw new ClientError({
+        kind: "not_found",
+        code: "not_found",
+        message: "That saved program could not be found.",
+        status: 404,
+      });
+    }
+    const updated: Program = {
+      ...existing,
+      name,
+      graph: structuredClone(graph),
+      updated_at: new Date(Date.UTC(2026, 11, 17, 12, clockSeq++, 0)).toISOString(),
+    };
+    store.set(id, structuredClone(updated));
+    return structuredClone(updated);
+  });
+
+  return {
+    client: { listPrograms, getProgram, createProgram, updateProgram },
+    store,
+    spies: { listPrograms, getProgram, createProgram, updateProgram },
+  };
+}
+
+describe("useEditorWorkspace", () => {
+  it("initializes with starter Start block, clean state, collapsed drawer, and 1/100 count (AC-1)", () => {
+    const { client } = createInMemoryClient();
+    const ws = useEditorWorkspace(client);
+
+    expect(ws.graph.value.nodes).toHaveLength(1);
+    expect(ws.graph.value.nodes[0]?.kind).toBe("start");
+    expect(ws.blockCount.value).toBe(1);
+    expect(ws.hasStartBlock.value).toBe(true);
+    expect(ws.isDirty.value).toBe(false);
+    expect(ws.isDrawerOpen.value).toBe(false);
+    expect(ws.shouldWarnBeforeUnload()).toBe(false);
+  });
+
+  it("adds blocks, enforces single Start and 100-block cap, edits fields, nudges, cycles focus, wires & disconnects (AC-2..AC-6)", () => {
+    const { client } = createInMemoryClient();
+    const ws = useEditorWorkspace(client);
+
+    // Reject duplicate Start interactively
+    expect(ws.addBlock("start")).toBeNull();
+    expect(ws.announcementPriority.value).toBe("assertive");
+    expect(ws.liveAnnouncement.value).toMatch(/one start/i);
+
+    const num = ws.addBlock("number", { x: 100, y: 240 });
+    const assign = ws.addBlock("assign", { x: 360, y: 120 });
+    expect(num).not.toBeNull();
+    expect(assign).not.toBeNull();
+    expect(ws.isDirty.value).toBe(true);
+    expect(ws.shouldWarnBeforeUnload()).toBe(true);
+
+    // Inline edit + clear optional numeric field to undefined
+    ws.updateNodeData(num!.id, { value: 42 });
+    expect(ws.graph.value.nodes.find((n) => n.id === num!.id)?.data.value).toBe(42);
+    ws.updateNodeData(num!.id, { value: undefined });
+    expect("value" in ws.graph.value.nodes.find((n) => n.id === num!.id)!.data).toBe(false);
+
+    // Nudge focused block (assign is selected after add)
+    ws.nudgeSelectedNode(16, -16);
+    expect(ws.graph.value.nodes.find((n) => n.id === assign!.id)?.position).toEqual({
+      x: 376,
+      y: 104,
+    });
+
+    // Cycle focus wraps across blocks
+    ws.cycleFocusNode(1);
+    expect(ws.selectedNodeId.value).toBe("start-1");
+    ws.cycleFocusNode(-1);
+    expect(ws.selectedNodeId.value).toBe(assign!.id);
+
+    // Valid wires succeed; invalid flow->value wire rejects with assertive announcement
+    expect(ws.connectPorts("start-1", "next", assign!.id, "in")).toBe(true);
+    expect(ws.connectPorts(num!.id, "value", assign!.id, "value")).toBe(true);
+    expect(ws.connectPorts(num!.id, "value", assign!.id, "in")).toBe(false);
+    expect(ws.announcementPriority.value).toBe("assertive");
+
+    // Disconnect restores edge list
+    const edgeId = ws.graph.value.edges[1]!.id;
+    ws.disconnectEdge(edgeId);
+    expect(ws.graph.value.edges).toHaveLength(1);
+
+    // Deleting a node removes incident edges and moves focus to a remaining node
+    ws.deleteNode(assign!.id);
+    expect(ws.graph.value.edges).toHaveLength(0);
+    expect(ws.selectedNodeId.value).not.toBeNull();
+    expect(ws.selectedNodeId.value).not.toBe(assign!.id);
+
+    // Fill to 100 blocks then reject 101st
+    while (ws.blockCount.value < MAX_NODES) {
+      expect(ws.addBlock("number")).not.toBeNull();
+    }
+    expect(ws.blockCount.value).toBe(100);
+    expect(ws.canAddMore.value).toBe(false);
+    expect(ws.addBlock("number")).toBeNull();
+    expect(ws.blockCount.value).toBe(100);
+  });
+
+  it("handles Save (create + update in place), Save As New, and Saved Programs list ordering (AC-7, AC-8)", async () => {
+    const { client, store, spies } = createInMemoryClient();
+    const ws = useEditorWorkspace(client);
+
+    ws.addBlock("output", { x: 360, y: 120 });
+    ws.setProgramName("  Sum Demo  ");
+
+    // First Save creates new program
+    expect(await ws.saveProgram()).toBe(true);
+    expect(spies.createProgram).toHaveBeenCalledTimes(1);
+    expect(ws.programId.value).toBe("prog-1");
+    expect(ws.programName.value).toBe("Sum Demo");
+    expect(ws.isDirty.value).toBe(false);
+    expect(ws.savedPrograms.value[0]?.id).toBe("prog-1");
+
+    // Edit + Save updates same ID in place
+    ws.addBlock("number", { x: 100, y: 300 });
+    expect(ws.isDirty.value).toBe(true);
+    expect(await ws.saveProgram()).toBe(true);
+    expect(spies.updateProgram).toHaveBeenCalledTimes(1);
+    expect(ws.programId.value).toBe("prog-1");
+    expect(ws.isDirty.value).toBe(false);
+
+    // Save As New creates distinct copy without overwriting prog-1
+    ws.setProgramName("Sum Demo Copy");
+    expect(await ws.saveAsNewProgram()).toBe(true);
+    expect(spies.createProgram).toHaveBeenCalledTimes(2);
+    expect(ws.programId.value).toBe("prog-2");
+    expect(store.get("prog-1")?.name).toBe("Sum Demo");
+    expect(store.get("prog-2")?.name).toBe("Sum Demo Copy");
+    expect(ws.savedPrograms.value[0]?.id).toBe("prog-2");
+  });
+
+  it("guards New and Load with discard confirmation when dirty, and bypasses when clean (AC-9)", async () => {
+    const existing: Program = {
+      id: "saved-1",
+      name: "Saved Program",
+      graph: {
+        nodes: [
+          { id: "s1", kind: "start", data: {}, position: { x: 80, y: 120 } },
+          { id: "o1", kind: "output", data: { value: 9 }, position: { x: 320, y: 120 } },
+        ],
+        edges: [{ id: "e1", source: "s1", source_port: "next", target: "o1", target_port: "in" }],
+      },
+      created_at: "2026-12-17T10:00:00Z",
+      updated_at: "2026-12-17T10:00:00Z",
+    };
+    const { client } = createInMemoryClient([existing]);
+    const ws = useEditorWorkspace(client);
+
+    // Clean load proceeds immediately without prompting
+    await ws.requestLoadProgram("saved-1");
+    expect(ws.pendingDiscard.value).toBeNull();
+    expect(ws.programId.value).toBe("saved-1");
+    expect(ws.graph.value.nodes).toHaveLength(2);
+    expect(ws.isDirty.value).toBe(false);
+
+    // Dirty edit triggers confirmation dialog on New; cancel keeps edits
+    ws.addBlock("number");
+    expect(ws.isDirty.value).toBe(true);
+    await ws.requestNewProgram();
+    expect(ws.pendingDiscard.value).toEqual({ kind: "new" });
+    ws.cancelDiscard();
+    expect(ws.pendingDiscard.value).toBeNull();
+    expect(ws.graph.value.nodes).toHaveLength(3);
+
+    // Confirming New resets to starter Start block
+    await ws.requestNewProgram();
+    await ws.confirmDiscard();
+    expect(ws.programId.value).toBeNull();
+    expect(ws.programName.value).toBe("");
+    expect(ws.graph.value.nodes).toHaveLength(1);
+    expect(ws.isDirty.value).toBe(false);
+
+    // Dirty edit triggers confirmation dialog on Load; confirm replaces canvas
+    ws.setProgramName("Unsaved Draft");
+    expect(ws.isDirty.value).toBe(true);
+    await ws.requestLoadProgram("saved-1");
+    expect(ws.pendingDiscard.value).toMatchObject({ kind: "load", programId: "saved-1" });
+    await ws.confirmDiscard();
+    expect(ws.programId.value).toBe("saved-1");
+    expect(ws.programName.value).toBe("Saved Program");
+    expect(ws.isDirty.value).toBe(false);
+  });
+
+  it("handles blank name, retryable network errors, 404 auto-refresh, in-flight locking, and viewport controls (AC-10, AC-11)", async () => {
+    const { client, spies } = createInMemoryClient();
+    const ws = useEditorWorkspace(client);
+
+    // Blank name sets nameError and blocks save
+    expect(await ws.saveProgram()).toBe(false);
+    expect(ws.nameError.value).toMatch(/program name/i);
+    expect(spies.createProgram).not.toHaveBeenCalled();
+
+    // Network failure on Save sets retryable bannerError and preserves edits; Retry succeeds
+    ws.addBlock("number");
+    ws.setProgramName("Retryable");
+    spies.createProgram.mockRejectedValueOnce(
+      new ClientError({
+        kind: "network",
+        code: "network_error",
+        message: "Unable to reach the program service.",
+      }),
+    );
+
+    expect(await ws.saveProgram()).toBe(false);
+    expect(ws.bannerError.value).toEqual({
+      message: "Unable to reach the program service.",
+      canRetry: true,
+    });
+    expect(ws.isDirty.value).toBe(true);
+    expect(ws.graph.value.nodes).toHaveLength(2);
+
+    await ws.retryBannerAction();
+    expect(ws.bannerError.value).toBeNull();
+    expect(ws.isDirty.value).toBe(false);
+    expect(ws.programId.value).toBe("prog-1");
+
+    // 404 on Load shows not-found banner, refreshes Saved Programs list, and keeps current canvas intact
+    const listCallsBefore = spies.listPrograms.mock.calls.length;
+    await ws.requestLoadProgram("missing-id");
+    expect(ws.bannerError.value).toMatchObject({ canRetry: false });
+    expect(spies.listPrograms.mock.calls.length).toBeGreaterThan(listCallsBefore);
+    expect(ws.programId.value).toBe("prog-1");
+    expect(ws.graph.value.nodes).toHaveLength(2);
+
+    // Viewport zoom/reset/pan and shortcuts toggle
+    ws.zoomIn();
+    expect(ws.zoom.value).toBeGreaterThan(1);
+    ws.setPan({ x: 120, y: -40 });
+    expect(ws.pan.value).toEqual({ x: 120, y: -40 });
+    ws.resetView();
+    expect(ws.zoom.value).toBe(1);
+    expect(ws.pan.value).toEqual({ x: 0, y: 0 });
+    ws.zoomOut();
+    expect(ws.zoom.value).toBeLessThan(1);
+
+    ws.openShortcuts();
+    expect(ws.isShortcutsOpen.value).toBe(true);
+    ws.closeShortcuts();
+    expect(ws.isShortcutsOpen.value).toBe(false);
+  });
+
+  it("ignores duplicate concurrent saves while in-flight and refreshes list when opening Saved Programs drawer", async () => {
+    const { client, spies } = createInMemoryClient();
+    let resolveSave!: (p: Program) => void;
+    spies.createProgram.mockImplementationOnce(
+      () =>
+        new Promise<Program>((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+
+    const ws = useEditorWorkspace(client);
+    ws.setProgramName("Concurrent Test");
+
+    const first = ws.saveProgram();
+    expect(ws.isBusy.value).toBe(true);
+    // Second trigger while in-flight is ignored
+    const second = await ws.saveProgram();
+    expect(second).toBe(false);
+    expect(spies.createProgram).toHaveBeenCalledTimes(1);
+
+    resolveSave({
+      id: "prog-99",
+      name: "Concurrent Test",
+      graph: ws.graph.value,
+      created_at: "2026-12-17T12:00:00Z",
+      updated_at: "2026-12-17T12:00:00Z",
+    });
+    expect(await first).toBe(true);
+    expect(ws.isBusy.value).toBe(false);
+
+    // Drawer toggles open and refreshes saved list
+    const listBefore = spies.listPrograms.mock.calls.length;
+    await ws.toggleDrawer();
+    expect(ws.isDrawerOpen.value).toBe(true);
+    expect(spies.listPrograms.mock.calls.length).toBe(listBefore + 1);
+    await ws.toggleDrawer();
+    expect(ws.isDrawerOpen.value).toBe(false);
+
+    // Wiring session opens for valid node and closes cleanly
+    ws.openWiringSession("start-1");
+    expect(ws.wiringSession.value).toEqual({ nodeId: "start-1" });
+    ws.closeWiringSession();
+    expect(ws.wiringSession.value).toBeNull();
+  });
+});
