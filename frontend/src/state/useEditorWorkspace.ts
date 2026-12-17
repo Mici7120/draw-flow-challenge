@@ -84,6 +84,7 @@ export interface EditorWorkspace {
   zoomIn(): void;
   zoomOut(): void;
   resetView(): void;
+  setZoom(value: number): void;
   setPan(pos: Position): void;
   openShortcuts(): void;
   closeShortcuts(): void;
@@ -706,6 +707,13 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
     announce("Reset canvas view to 100%.");
   }
 
+  function setZoom(value: number): void {
+    if (!Number.isFinite(value)) {
+      return;
+    }
+    zoom.value = clampZoom(value);
+  }
+
   function setPan(pos: Position): void {
     if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) {
       return;
@@ -781,6 +789,7 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
     zoomIn,
     zoomOut,
     resetView,
+    setZoom,
     setPan,
     openShortcuts,
     closeShortcuts,

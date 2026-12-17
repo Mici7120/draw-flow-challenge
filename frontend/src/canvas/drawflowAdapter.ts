@@ -19,10 +19,12 @@ export interface DrawflowCallbacks {
   ): void;
   onNodeSelected(nodeId: string | null): void;
   onPanChanged(pan: Position): void;
+  onZoomChanged?(zoom: number, pan: Position): void;
 }
 
 export interface DrawflowAdapter {
   syncFromGraph(graph: Graph, selectedNodeId: string | null): Map<string, HTMLElement>;
+  refreshConnections(): void;
   setZoom(zoom: number): void;
   setPan(pan: Position): void;
   getInternalPositionForTest(nodeId: string): Position | null;
@@ -85,6 +87,7 @@ export function createDrawflowAdapter(
   let slotMap = new Map<string, HTMLElement>();
   let suppressEvents = false;
   let currentPan: Position = { x: 0, y: 0 };
+  let currentZoom = 1;
 
   // Prevent DrawFlow's native key(e) handler from deleting nodes when Delete/Backspace fires
   // inside inline inputs or on our accessible BlockNodeCard (which manages deletion via workspace).
@@ -286,6 +289,31 @@ export function createDrawflowAdapter(
     }
   };
 
+  const handleZoom = (rawZoom: unknown): void => {
+    if (suppressEvents) {
+      return;
+    }
+    const raw = typeof rawZoom === "number" && Number.isFinite(rawZoom) ? rawZoom : editor.zoom;
+    if (!Number.isFinite(raw)) {
+      return;
+    }
+    const nextZoom = Math.round(raw * 100) / 100;
+    // DrawFlow dispatches "zoom" before rescaling canvas_x/canvas_y in zoom_refresh().
+    const lastZoom =
+      Number.isFinite(editor.zoom_last_value) && editor.zoom_last_value !== 0
+        ? editor.zoom_last_value
+        : 1;
+    const nextPanX = Number.isFinite(editor.canvas_x)
+      ? Math.round((editor.canvas_x / lastZoom) * raw)
+      : currentPan.x;
+    const nextPanY = Number.isFinite(editor.canvas_y)
+      ? Math.round((editor.canvas_y / lastZoom) * raw)
+      : currentPan.y;
+    currentZoom = nextZoom;
+    currentPan = { x: nextPanX, y: nextPanY };
+    callbacks.onZoomChanged?.(currentZoom, currentPan);
+  };
+
   editor.on("nodeMoved", handleNodeMoved);
   editor.on("nodeRemoved", handleNodeRemoved);
   editor.on("connectionCreated", handleConnectionCreated);
@@ -293,6 +321,7 @@ export function createDrawflowAdapter(
   editor.on("nodeSelected", handleNodeSelected);
   editor.on("nodeUnselected", handleNodeUnselected);
   editor.on("translate", handleTranslate);
+  editor.on("zoom", handleZoom);
 
   function syncPositionsInPlace(graph: Graph): void {
     const dfData = editor.drawflow?.drawflow?.Home?.data;
@@ -321,6 +350,16 @@ export function createDrawflowAdapter(
         nodeEl.style.left = `${node.position.x}px`;
         nodeEl.style.top = `${node.position.y}px`;
       }
+      try {
+        editor.updateConnectionNodes(`node-${dfId}`);
+      } catch {
+        // Ignore in headless environments without full SVG geometry.
+      }
+    }
+  }
+
+  function refreshConnections(): void {
+    for (const dfId of Object.values(canonicalToDfId)) {
       try {
         editor.updateConnectionNodes(`node-${dfId}`);
       } catch {
@@ -365,8 +404,13 @@ export function createDrawflowAdapter(
     if (!Number.isFinite(zoom)) {
       return;
     }
-    editor.zoom = zoom;
-    editor.zoom_last_value = zoom;
+    const nextZoom = Math.round(zoom * 100) / 100;
+    if (nextZoom === currentZoom && Math.round(editor.zoom * 100) / 100 === nextZoom) {
+      return;
+    }
+    currentZoom = nextZoom;
+    editor.zoom = nextZoom;
+    editor.zoom_last_value = nextZoom;
     applyTransform();
   }
 
@@ -377,7 +421,12 @@ export function createDrawflowAdapter(
     const nextX = Math.round(pan.x);
     const nextY = Math.round(pan.y);
     // Avoid echoing DrawFlow's own mid-drag translate events back into canvas_x/canvas_y.
-    if (nextX === currentPan.x && nextY === currentPan.y) {
+    if (
+      nextX === currentPan.x &&
+      nextY === currentPan.y &&
+      Math.round(editor.canvas_x) === nextX &&
+      Math.round(editor.canvas_y) === nextY
+    ) {
       return;
     }
     currentPan = { x: nextX, y: nextY };
@@ -428,6 +477,7 @@ export function createDrawflowAdapter(
     editor.removeListener("nodeSelected", handleNodeSelected);
     editor.removeListener("nodeUnselected", handleNodeUnselected);
     editor.removeListener("translate", handleTranslate);
+    editor.removeListener("zoom", handleZoom);
     suppressEvents = true;
     try {
       editor.clear();
@@ -439,6 +489,7 @@ export function createDrawflowAdapter(
 
   return {
     syncFromGraph,
+    refreshConnections,
     setZoom,
     setPan,
     getInternalPositionForTest,

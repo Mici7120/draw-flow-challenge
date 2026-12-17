@@ -72,10 +72,17 @@ onMounted(() => {
       props.workspace.disconnectPorts(sourceId, sourcePort, targetId, targetPort),
     onNodeSelected: (nodeId) => props.workspace.selectNode(nodeId),
     onPanChanged: (pan) => props.workspace.setPan(pan),
+    onZoomChanged: (zoom, pan) => {
+      props.workspace.setZoom(zoom);
+      props.workspace.setPan(pan);
+    },
   });
   syncCanvas();
   adapter.setZoom(props.workspace.zoom.value);
   adapter.setPan(props.workspace.pan.value);
+  void nextTick().then(() => {
+    adapter?.refreshConnections();
+  });
 });
 
 onBeforeUnmount(() => {
@@ -95,8 +102,9 @@ watch(
     const removedLastBlock =
       prevGraph !== undefined && prevGraph.nodes.length > 0 && nextGraph.nodes.length === 0;
     syncCanvas();
+    await nextTick();
+    adapter?.refreshConnections();
     if (addedBlock || removedLastBlock || (removedBlock && hadCanvasFocus)) {
-      await nextTick();
       await nextTick();
       focusSelectedCardIfSafe();
     }

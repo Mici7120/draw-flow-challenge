@@ -230,4 +230,124 @@ describe("DrawflowCanvas & BlockNodeCard (T007)", () => {
     adapter.destroy();
     container.remove();
   });
+
+  it("recomputes SVG connection paths after Teleport mounts BlockNodeCard geometry (F-1, AC-3, AC-8)", async () => {
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    const originalClientWidth = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "clientWidth",
+    );
+    const originalClientHeight = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      "clientHeight",
+    );
+
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      const nodeEl = this.closest(".drawflow-node");
+      const hasCard = Boolean(nodeEl?.querySelector(".block-card"));
+      if (this.classList.contains("output") && hasCard) {
+        return {
+          x: 300,
+          y: 180,
+          left: 300,
+          top: 180,
+          width: 24,
+          height: 24,
+          right: 324,
+          bottom: 204,
+          toJSON: () => ({}),
+        };
+      }
+      if (this.classList.contains("input") && hasCard) {
+        return {
+          x: 520,
+          y: 200,
+          left: 520,
+          top: 200,
+          width: 24,
+          height: 24,
+          right: 544,
+          bottom: 224,
+          toJSON: () => ({}),
+        };
+      }
+      return originalRect.call(this);
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", {
+      configurable: true,
+      get() {
+        return (this as HTMLElement).classList?.contains("drawflow") ? 1000 : 0;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get() {
+        return (this as HTMLElement).classList?.contains("drawflow") ? 800 : 0;
+      },
+    });
+
+    try {
+      const workspace = useEditorWorkspace(makeClient());
+      const start = workspace.graph.value.nodes[0]!;
+      const assign = workspace.addBlock("assign", { x: 380, y: 120 })!;
+      expect(workspace.connectPorts(start.id, "next", assign.id, "in")).toBe(true);
+
+      const { container } = render(DrawflowCanvas, { props: { workspace } });
+      await nextTick();
+      await nextTick();
+
+      const path = container.querySelector<SVGPathElement>(".connection .main-path");
+      expect(path).not.toBeNull();
+      const d = path?.getAttribute("d") ?? "";
+      expect(d).toContain("300");
+      expect(d).toContain("180");
+      expect(d).toContain("520");
+      expect(d).toContain("200");
+    } finally {
+      vi.restoreAllMocks();
+      if (originalClientWidth) {
+        Object.defineProperty(HTMLElement.prototype, "clientWidth", originalClientWidth);
+      }
+      if (originalClientHeight) {
+        Object.defineProperty(HTMLElement.prototype, "clientHeight", originalClientHeight);
+      }
+    }
+  });
+
+  it("syncs native DrawFlow Ctrl+wheel zoom and pan into workspace and restores cleanly on Reset view (F-2, AC-11)", async () => {
+    const workspace = useEditorWorkspace(makeClient());
+    const { container } = render(DrawflowCanvas, { props: { workspace } });
+    await nextTick();
+
+    workspace.setPan({ x: 100, y: 50 });
+    await nextTick();
+
+    const host = container.querySelector<HTMLElement>(".drawflow-host");
+    const precanvas = container.querySelector<HTMLElement>(".drawflow");
+    expect(host).not.toBeNull();
+    expect(precanvas).not.toBeNull();
+
+    // Native DrawFlow Ctrl+wheel zoom in (deltaY < 0 -> +0.1 zoom)
+    const wheelEvent = new WheelEvent("wheel", {
+      ctrlKey: true,
+      deltaY: -100,
+      bubbles: true,
+      cancelable: true,
+    });
+    host!.dispatchEvent(wheelEvent);
+    await nextTick();
+
+    expect(workspace.zoom.value).toBe(1.1);
+    expect(workspace.pan.value).toEqual({ x: 110, y: 55 });
+
+    // Reset view must snap both workspace state and DrawFlow precanvas transform back to 100% / (0, 0)
+    workspace.resetView();
+    await nextTick();
+
+    expect(workspace.zoom.value).toBe(1);
+    expect(workspace.pan.value).toEqual({ x: 0, y: 0 });
+    expect(precanvas!.style.transform).toBe("translate(0px, 0px) scale(1)");
+  });
 });
