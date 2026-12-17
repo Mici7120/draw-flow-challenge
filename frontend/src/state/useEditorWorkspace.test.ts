@@ -342,4 +342,80 @@ describe("useEditorWorkspace", () => {
     ws.closeWiringSession();
     expect(ws.wiringSession.value).toBeNull();
   });
+
+  it("clears list banner on retry success, guards load retry after new edits, preserves in-flight edits, and hydrates missing positions", async () => {
+    const positionless: Program = {
+      id: "ext-1",
+      name: "External Draft",
+      graph: {
+        nodes: [
+          { id: "s1", kind: "start", data: {} },
+          { id: "n1", kind: "number", data: { value: 5 } },
+        ],
+        edges: [],
+      },
+      created_at: "2026-12-17T10:00:00Z",
+      updated_at: "2026-12-17T10:00:00Z",
+    };
+    const { client, spies } = createInMemoryClient([positionless]);
+    const ws = useEditorWorkspace(client);
+
+    // 1. Failed refreshSavedPrograms -> retry clears bannerError
+    spies.listPrograms.mockRejectedValueOnce(
+      new ClientError({ kind: "network", code: "network_error", message: "Offline" }),
+    );
+    await ws.refreshSavedPrograms();
+    expect(ws.bannerError.value).toEqual({ message: "Offline", canRetry: true });
+    await ws.retryBannerAction();
+    expect(ws.bannerError.value).toBeNull();
+    expect(ws.savedPrograms.value).toHaveLength(1);
+
+    // 2. No-op updateNodeData & zero/NaN nudge do not mark workspace dirty
+    ws.updateNodeData("start-1", {});
+    ws.nudgeSelectedNode(0, 0);
+    ws.nudgeSelectedNode(Number.NaN, 16);
+    expect(ws.isDirty.value).toBe(false);
+
+    // 3. Failed load -> new canvas edit -> retry routes through discard confirmation
+    spies.getProgram.mockRejectedValueOnce(
+      new ClientError({ kind: "network", code: "network_error", message: "Load failed" }),
+    );
+    await ws.requestLoadProgram("ext-1");
+    expect(ws.bannerError.value).toEqual({ message: "Load failed", canRetry: true });
+    ws.addBlock("output");
+    expect(ws.isDirty.value).toBe(true);
+    await ws.retryBannerAction();
+    expect(ws.pendingDiscard.value).toMatchObject({ kind: "load", programId: "ext-1" });
+
+    // Confirming discard loads positionless program with hydrated non-overlapping positions & clean state
+    await ws.confirmDiscard();
+    expect(ws.isDirty.value).toBe(false);
+    expect(ws.graph.value.nodes[0]?.position).toBeDefined();
+    expect(ws.graph.value.nodes[1]?.position).toBeDefined();
+    const origX = ws.graph.value.nodes[0]!.position!.x;
+    ws.nudgeSelectedNode(16, 0);
+    expect(ws.graph.value.nodes[0]!.position!.x).toBe(origX + 16);
+
+    // 4. Edits made while Save is in flight stay dirty and keep newer program name
+    let resolveUpdate!: (p: Program) => void;
+    spies.updateProgram.mockImplementationOnce(
+      () =>
+        new Promise<Program>((resolve) => {
+          resolveUpdate = resolve;
+        }),
+    );
+    ws.setProgramName("Saved V1");
+    const savePromise = ws.saveProgram();
+    // Mutate graph and name while save is still in flight
+    ws.addBlock("number");
+    ws.setProgramName("Saved V2 Draft");
+    resolveUpdate({
+      ...positionless,
+      name: "Saved V1",
+      updated_at: "2026-12-17T14:00:00Z",
+    });
+    expect(await savePromise).toBe(true);
+    expect(ws.isDirty.value).toBe(true);
+    expect(ws.programName.value).toBe("Saved V2 Draft");
+  });
 });

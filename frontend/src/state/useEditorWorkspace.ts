@@ -1,5 +1,6 @@
 import { computed, ref, type ComputedRef, type Ref } from "vue";
 import { ClientError, type ProgramApiClient } from "../api/programClient";
+import { drawflowToGraph, graphToDrawflow } from "../domain/drawflowCodec";
 import {
   canAddBlock,
   formatNodeSummary,
@@ -33,25 +34,27 @@ export interface WiringSession {
   nodeId: string;
 }
 
+type BannerSource = "list" | "load" | "save" | null;
+
 export interface EditorWorkspace {
-  programId: Ref<string | null>;
-  programName: Ref<string>;
-  graph: Ref<Graph>;
+  programId: Readonly<Ref<string | null>>;
+  programName: Readonly<Ref<string>>;
+  graph: Readonly<Ref<Graph>>;
   isDirty: ComputedRef<boolean>;
-  selectedNodeId: Ref<string | null>;
-  zoom: Ref<number>;
-  pan: Ref<Position>;
-  savedPrograms: Ref<ProgramSummary[]>;
-  isDrawerOpen: Ref<boolean>;
-  isLoadingList: Ref<boolean>;
-  isBusy: Ref<boolean>;
-  nameError: Ref<string | null>;
-  bannerError: Ref<BannerError | null>;
-  liveAnnouncement: Ref<string>;
-  announcementPriority: Ref<"polite" | "assertive">;
-  pendingDiscard: Ref<PendingDiscard | null>;
-  isShortcutsOpen: Ref<boolean>;
-  wiringSession: Ref<WiringSession | null>;
+  selectedNodeId: Readonly<Ref<string | null>>;
+  zoom: Readonly<Ref<number>>;
+  pan: Readonly<Ref<Position>>;
+  savedPrograms: Readonly<Ref<ProgramSummary[]>>;
+  isDrawerOpen: Readonly<Ref<boolean>>;
+  isLoadingList: Readonly<Ref<boolean>>;
+  isBusy: Readonly<Ref<boolean>>;
+  nameError: Readonly<Ref<string | null>>;
+  bannerError: Readonly<Ref<BannerError | null>>;
+  liveAnnouncement: Readonly<Ref<string>>;
+  announcementPriority: Readonly<Ref<"polite" | "assertive">>;
+  pendingDiscard: Readonly<Ref<PendingDiscard | null>>;
+  isShortcutsOpen: Readonly<Ref<boolean>>;
+  wiringSession: Readonly<Ref<WiringSession | null>>;
   blockCount: ComputedRef<number>;
   canAddMore: ComputedRef<boolean>;
   hasStartBlock: ComputedRef<boolean>;
@@ -121,6 +124,42 @@ function cloneGraph(g: Graph): Graph {
   };
 }
 
+function nodeDataEqual(a: NodeData, b: NodeData): boolean {
+  const keysA = Object.keys(a) as Array<keyof NodeData>;
+  const keysB = Object.keys(b) as Array<keyof NodeData>;
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  return keysA.every((k) => a[k] === b[k]);
+}
+
+function hydrateMissingPositions(g: Graph): Graph {
+  const hasMissing = g.nodes.some(
+    (n) => !n.position || !Number.isFinite(n.position.x) || !Number.isFinite(n.position.y),
+  );
+  if (!hasMissing) {
+    return g;
+  }
+  const { exportData } = graphToDrawflow(g);
+  const hydrated = drawflowToGraph(exportData);
+  const posById = new Map<string, Position>();
+  for (const node of hydrated.nodes) {
+    if (node.position) {
+      posById.set(node.id, node.position);
+    }
+  }
+  return {
+    nodes: g.nodes.map((n) => {
+      if (n.position && Number.isFinite(n.position.x) && Number.isFinite(n.position.y)) {
+        return n;
+      }
+      const fallback = posById.get(n.id);
+      return fallback ? { ...n, position: { x: fallback.x, y: fallback.y } } : n;
+    }),
+    edges: g.edges,
+  };
+}
+
 export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
   const starter = createStarterGraph();
 
@@ -145,6 +184,10 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
   const wiringSession = ref<WiringSession | null>(null);
 
   let retryHandler: (() => Promise<void>) | null = null;
+  let bannerSource: BannerSource = null;
+  let graphRevision = 0;
+  let listRequestSeq = 0;
+  let activeListRequests = 0;
   let idSeq = 2;
 
   const isDirty = computed(() => graphDirty.value || programName.value !== cleanProgramName.value);
@@ -157,15 +200,26 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
     liveAnnouncement.value = message;
   }
 
-  function setBanner(message: string, retry?: () => Promise<void>): void {
+  function setBanner(
+    message: string,
+    source: Exclude<BannerSource, null>,
+    retry?: () => Promise<void>,
+  ): void {
+    bannerSource = source;
     retryHandler = retry ?? null;
     bannerError.value = { message, canRetry: Boolean(retry) };
     announce(message, "assertive");
   }
 
   function dismissBannerError(): void {
+    bannerSource = null;
     retryHandler = null;
     bannerError.value = null;
+  }
+
+  function markGraphMutated(): void {
+    graphRevision += 1;
+    graphDirty.value = true;
   }
 
   function nextNodeId(kind: NodeKind): string {
@@ -197,7 +251,7 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
       edges: graph.value.edges,
     };
     selectedNodeId.value = node.id;
-    graphDirty.value = true;
+    markGraphMutated();
     announce(
       `Added ${BLOCK_CATALOG[kind].label} block (${graph.value.nodes.length} of ${MAX_NODES}).`,
     );
@@ -226,13 +280,17 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
       }
     }
 
+    if (nodeDataEqual(current.data, nextData)) {
+      return;
+    }
+
     const updatedNodes = [...graph.value.nodes];
     updatedNodes[idx] = { ...current, data: nextData };
     graph.value = {
       nodes: updatedNodes,
       edges: graph.value.edges,
     };
-    graphDirty.value = true;
+    markGraphMutated();
   }
 
   function moveNode(nodeId: string, pos: Position): void {
@@ -254,10 +312,13 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
       nodes: updatedNodes,
       edges: graph.value.edges,
     };
-    graphDirty.value = true;
+    markGraphMutated();
   }
 
   function nudgeSelectedNode(dx: number, dy: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy) || (dx === 0 && dy === 0)) {
+      return;
+    }
     if (!selectedNodeId.value) {
       return;
     }
@@ -268,6 +329,9 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
     const curX = node.position?.x ?? 0;
     const curY = node.position?.y ?? 0;
     const nextPos = { x: Math.round(curX + dx), y: Math.round(curY + dy) };
+    if (node.position && node.position.x === nextPos.x && node.position.y === nextPos.y) {
+      return;
+    }
     moveNode(node.id, nextPos);
     announce(`Moved ${BLOCK_CATALOG[node.kind].label} to (${nextPos.x}, ${nextPos.y}).`);
   }
@@ -297,7 +361,7 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
       selectedNodeId.value = neighbor ? neighbor.id : null;
     }
 
-    graphDirty.value = true;
+    markGraphMutated();
     announce(`Deleted ${BLOCK_CATALOG[removed.kind].label} block.`);
   }
 
@@ -329,7 +393,7 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
       nodes: graph.value.nodes,
       edges: [...graph.value.edges, edge],
     };
-    graphDirty.value = true;
+    markGraphMutated();
 
     const srcNode = graph.value.nodes.find((n) => n.id === sourceId);
     const tgtNode = graph.value.nodes.find((n) => n.id === targetId);
@@ -349,7 +413,7 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
       nodes: graph.value.nodes,
       edges: remaining,
     };
-    graphDirty.value = true;
+    markGraphMutated();
     announce("Disconnected wire.");
   }
 
@@ -421,6 +485,7 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
     programName.value = "";
     cleanProgramName.value = "";
     graph.value = fresh;
+    graphRevision += 1;
     graphDirty.value = false;
     selectedNodeId.value = fresh.nodes[0]?.id ?? null;
     wiringSession.value = null;
@@ -429,17 +494,36 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
     announce("Started a new program with a starter Start block.");
   }
 
-  async function refreshSavedPrograms(): Promise<void> {
+  async function fetchSavedPrograms(opts: {
+    preserveBanner: boolean;
+    surfaceErrors: boolean;
+  }): Promise<void> {
+    const seq = ++listRequestSeq;
+    activeListRequests += 1;
     isLoadingList.value = true;
     try {
       const list = await client.listPrograms();
-      savedPrograms.value = list;
+      if (seq === listRequestSeq) {
+        savedPrograms.value = list;
+        if (!opts.preserveBanner && bannerSource === "list") {
+          dismissBannerError();
+        }
+      }
     } catch (err) {
-      const ce = toSafeClientError(err);
-      setBanner(ce.message, () => refreshSavedPrograms());
+      if (opts.surfaceErrors && seq === listRequestSeq) {
+        const ce = toSafeClientError(err);
+        setBanner(ce.message, "list", () => refreshSavedPrograms());
+      }
     } finally {
-      isLoadingList.value = false;
+      activeListRequests = Math.max(0, activeListRequests - 1);
+      if (activeListRequests === 0) {
+        isLoadingList.value = false;
+      }
     }
+  }
+
+  async function refreshSavedPrograms(): Promise<void> {
+    await fetchSavedPrograms({ preserveBanner: false, surfaceErrors: true });
   }
 
   async function executeLoadProgram(id: string): Promise<void> {
@@ -449,13 +533,14 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
     isBusy.value = true;
     try {
       const loaded = await client.getProgram(id);
-      const cloned = cloneGraph(loaded.graph);
+      const hydrated = hydrateMissingPositions(cloneGraph(loaded.graph));
       programId.value = loaded.id;
       programName.value = loaded.name;
       cleanProgramName.value = loaded.name;
-      graph.value = cloned;
+      graph.value = hydrated;
+      graphRevision += 1;
       graphDirty.value = false;
-      selectedNodeId.value = cloned.nodes[0]?.id ?? null;
+      selectedNodeId.value = hydrated.nodes[0]?.id ?? null;
       wiringSession.value = null;
       nameError.value = null;
       dismissBannerError();
@@ -463,10 +548,18 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
     } catch (err) {
       const ce = toSafeClientError(err);
       if (ce.kind === "not_found") {
-        setBanner(ce.message);
-        await refreshSavedPrograms();
+        setBanner(ce.message, "load");
+        await fetchSavedPrograms({ preserveBanner: true, surfaceErrors: false });
       } else {
-        setBanner(ce.message, () => executeLoadProgram(id));
+        const failedRevision = graphRevision;
+        const failedName = programName.value;
+        setBanner(ce.message, "load", async () => {
+          if (graphRevision === failedRevision && programName.value === failedName) {
+            await executeLoadProgram(id);
+          } else {
+            await requestLoadProgram(id);
+          }
+        });
       }
     } finally {
       isBusy.value = false;
@@ -497,6 +590,9 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
   }
 
   async function confirmDiscard(): Promise<void> {
+    if (isBusy.value) {
+      return;
+    }
     const pending = pendingDiscard.value;
     if (!pending) {
       return;
@@ -527,6 +623,8 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
 
     nameError.value = null;
     isBusy.value = true;
+    const savedRevision = graphRevision;
+    const submittedRawName = programName.value;
     const payloadGraph = cloneGraph(graph.value);
 
     try {
@@ -536,25 +634,28 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
           : await client.updateProgram(programId.value, nameCheck.trimmed, payloadGraph);
 
       programId.value = saved.id;
-      programName.value = saved.name;
       cleanProgramName.value = saved.name;
-      graphDirty.value = false;
+      if (programName.value === submittedRawName) {
+        programName.value = saved.name;
+      }
+      if (graphRevision === savedRevision) {
+        graphDirty.value = false;
+      }
       dismissBannerError();
       announce(asNew ? `Saved new copy "${saved.name}".` : `Saved program "${saved.name}".`);
 
-      // Best-effort refresh of Saved Programs so newly saved program appears at top.
-      try {
-        savedPrograms.value = await client.listPrograms();
-      } catch {
-        // Keep save success intact even if list refresh fails momentarily.
-      }
+      // Best-effort refresh of Saved Programs via shared sequence-guarded helper.
+      await fetchSavedPrograms({ preserveBanner: true, surfaceErrors: false });
       return true;
     } catch (err) {
       const ce = toSafeClientError(err);
       if (ce.kind === "validation") {
-        setBanner(ce.message);
+        setBanner(ce.message, "save");
+      } else if (ce.kind === "not_found") {
+        setBanner(ce.message, "save");
+        await fetchSavedPrograms({ preserveBanner: true, surfaceErrors: false });
       } else {
-        setBanner(ce.message, async () => {
+        setBanner(ce.message, "save", async () => {
           await performSave(asNew);
         });
       }
@@ -633,24 +734,24 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
   }
 
   return {
-    programId,
-    programName,
-    graph,
+    programId: computed(() => programId.value),
+    programName: computed(() => programName.value),
+    graph: computed(() => graph.value),
     isDirty,
-    selectedNodeId,
-    zoom,
-    pan,
-    savedPrograms,
-    isDrawerOpen,
-    isLoadingList,
-    isBusy,
-    nameError,
-    bannerError,
-    liveAnnouncement,
-    announcementPriority,
-    pendingDiscard,
-    isShortcutsOpen,
-    wiringSession,
+    selectedNodeId: computed(() => selectedNodeId.value),
+    zoom: computed(() => zoom.value),
+    pan: computed(() => pan.value),
+    savedPrograms: computed(() => savedPrograms.value),
+    isDrawerOpen: computed(() => isDrawerOpen.value),
+    isLoadingList: computed(() => isLoadingList.value),
+    isBusy: computed(() => isBusy.value),
+    nameError: computed(() => nameError.value),
+    bannerError: computed(() => bannerError.value),
+    liveAnnouncement: computed(() => liveAnnouncement.value),
+    announcementPriority: computed(() => announcementPriority.value),
+    pendingDiscard: computed(() => pendingDiscard.value),
+    isShortcutsOpen: computed(() => isShortcutsOpen.value),
+    wiringSession: computed(() => wiringSession.value),
     blockCount,
     canAddMore,
     hasStartBlock,
