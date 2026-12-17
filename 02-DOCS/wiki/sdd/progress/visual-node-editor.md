@@ -18,6 +18,7 @@ slug: visual-node-editor
 | Task | Base SHA | Commit SHA | Risk Tier | TDD (Red→Green) | Review Rounds | Status | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | T001 | `662f41e` | `05bc2d9` | 1 | pass (smoke) | 1 (`APPROVE`) | done | Vue 3 + strict TS + Vite `/api` proxy + DrawFlow + ESLint/Prettier + Vitest + `verify.sh` + `config.yaml` recalibrated |
+| T002 | `05bc2d9` | `5ed66da` | 1 | red→green (14→0 fail) | 1 (`APPROVE`) | done | `programModel.ts` + `guardrails.ts`, 97.02% coverage, Sub-spec 1 parity verified |
 
 ## Decision queue
 
