@@ -87,11 +87,15 @@ onBeforeUnmount(() => {
 watch(
   () => props.workspace.graph.value,
   async (nextGraph, prevGraph) => {
+    const hadCanvasFocus = Boolean(
+      document.activeElement && regionRef.value?.contains(document.activeElement),
+    );
     const addedBlock = prevGraph !== undefined && nextGraph.nodes.length > prevGraph.nodes.length;
+    const removedBlock = prevGraph !== undefined && nextGraph.nodes.length < prevGraph.nodes.length;
     const removedLastBlock =
       prevGraph !== undefined && prevGraph.nodes.length > 0 && nextGraph.nodes.length === 0;
     syncCanvas();
-    if (addedBlock || removedLastBlock) {
+    if (addedBlock || removedLastBlock || (removedBlock && hadCanvasFocus)) {
       await nextTick();
       await nextTick();
       focusSelectedCardIfSafe();

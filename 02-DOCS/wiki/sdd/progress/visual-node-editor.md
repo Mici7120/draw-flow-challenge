@@ -23,6 +23,7 @@ slug: visual-node-editor
 | T004 | `4af79e9` | `ee0d575` | 1 | red→green (3→0 fail) | 2 (`APPROVE`) | done | `HttpProgramClient` + hardened error/details sanitization, ID guard, non-object JSON guard |
 | T005 | `ee0d575` | `89b753b` | 1 | red→green (5→0 fail) | 2 (`APPROVE`) | done | `useEditorWorkspace` + race/dirty/404/retry/hydration guards, 31/31 tests pass |
 | T006 | `89b753b` | `fc643b3` | 1 | red→green (3→0 fail) | 3 (`APPROVE`) | done | WCAG 2.2 AA tokens + contrast test, 7 workspace chrome & modal components, persistent ARIA live regions & focus traps |
+| T007 | `fc643b3` | `9662456` | 1 | red→green (4→0 fail) | 2 (`APPROVE`) | done | `DrawflowAdapter` + `BlockNodeCard` + `DrawflowCanvas`, live rollback, pan/zoom/key isolation, numeric drafts, 0 axe violations |
 
 ## Decision queue
 

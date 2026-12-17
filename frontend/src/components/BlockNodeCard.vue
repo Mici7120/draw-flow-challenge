@@ -86,6 +86,11 @@ function onCardKeydown(event: KeyboardEvent): void {
     return;
   }
 
+  const hasDisallowedMod = event.ctrlKey || event.metaKey || event.altKey;
+  if (hasDisallowedMod && event.key !== "Delete" && event.key !== "Backspace") {
+    return;
+  }
+
   const step = event.shiftKey ? 48 : 16;
   switch (event.key) {
     case "ArrowUp":

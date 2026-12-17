@@ -49,7 +49,7 @@ defineExpose({ focusNameInput });
 <template>
   <header class="editor-toolbar">
     <div class="toolbar-brand">
-      <h1 class="toolbar-title">DrawFlow</h1>
+      <h1 class="toolbar-title">DrawFlow <span class="sr-only">Visual Program Editor</span></h1>
     </div>
 
     <div class="toolbar-name-group">
