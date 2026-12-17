@@ -22,6 +22,7 @@ slug: visual-node-editor
 | T003 | `5ed66da` | `4af79e9` | 1 | red→green (5→0 fail) | 1 (`APPROVE`) | done | `drawflowCodec.ts` lossless round-trip incl. real DrawFlow import/export, 94.64% domain coverage |
 | T004 | `4af79e9` | `ee0d575` | 1 | red→green (3→0 fail) | 2 (`APPROVE`) | done | `HttpProgramClient` + hardened error/details sanitization, ID guard, non-object JSON guard |
 | T005 | `ee0d575` | `89b753b` | 1 | red→green (5→0 fail) | 2 (`APPROVE`) | done | `useEditorWorkspace` + race/dirty/404/retry/hydration guards, 31/31 tests pass |
+| T006 | `89b753b` | `fc643b3` | 1 | red→green (3→0 fail) | 3 (`APPROVE`) | done | WCAG 2.2 AA tokens + contrast test, 7 workspace chrome & modal components, persistent ARIA live regions & focus traps |
 
 ## Decision queue
 

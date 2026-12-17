@@ -56,7 +56,7 @@ declare module "drawflow" {
     start(): void;
     clear(): void;
     export(): DrawflowExportPayload;
-    import(data: DrawflowExportPayload): void;
+    import(data: DrawflowExportPayload, notifi?: boolean): void;
     addNode(
       name: string,
       inputs: number,
