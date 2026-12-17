@@ -42,7 +42,23 @@ interface ApiErrorPayload {
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isSafeUserMessage(msg: string): boolean {
+  if (msg.trim() === "" || msg.length > 300) {
+    return false;
+  }
+  if (/[\r\n]/.test(msg)) {
+    return false;
+  }
+  if (/^\s*(?:<!doctype|<html|[[{])/i.test(msg)) {
+    return false;
+  }
+  // Never surface stack traces or host paths to learners.
+  return !/(panic:|traceback|goroutine\s+\d+|\bat\s+\S+\s*\([^)]+:\d+|\/(home|usr|etc|var|tmp|opt|app|root|Users)\/|[a-z]:\\)/i.test(
+    msg,
+  );
 }
 
 function parseValidationDetails(raw: unknown): ValidationIssue[] | undefined {
@@ -54,20 +70,25 @@ function parseValidationDetails(raw: unknown): ValidationIssue[] | undefined {
     if (!isRecord(item)) {
       continue;
     }
-    const code = typeof item.code === "string" ? item.code : "validation_error";
-    const message = typeof item.message === "string" ? item.message : "Invalid input.";
+    const code = typeof item.code === "string" && item.code ? item.code : "validation_error";
+    const rawMsg = typeof item.message === "string" ? item.message : "";
+    const message = isSafeUserMessage(rawMsg) ? rawMsg : "Invalid input.";
     const blockId = typeof item.block_id === "string" ? item.block_id : undefined;
     issues.push(blockId ? { block_id: blockId, code, message } : { code, message });
   }
   return issues.length > 0 ? issues : undefined;
 }
 
-function isSafeUserMessage(msg: string): boolean {
-  if (msg.trim() === "" || msg.length > 300) {
-    return false;
+function assertValidProgramId(id: string): string {
+  const trimmed = id.trim();
+  if (trimmed === "" || trimmed === "." || trimmed === "..") {
+    throw new ClientError({
+      kind: "validation",
+      code: "invalid_id",
+      message: "Invalid program identifier.",
+    });
   }
-  // Never surface stack traces or host paths to learners.
-  return !/(panic:|traceback|\/home\/|\/usr\/|\/etc\/|\/var\/|c:\\)/i.test(msg);
+  return id;
 }
 
 function fallbackMessageForStatus(status: number): {
@@ -98,7 +119,7 @@ function fallbackMessageForStatus(status: number): {
 
 async function parseErrorResponse(res: Response): Promise<ClientError> {
   const fallback = fallbackMessageForStatus(res.status);
-  const contentType = res.headers.get("content-type") ?? "";
+  const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
   if (contentType.includes("application/json")) {
     try {
       const parsed: unknown = await res.json();
@@ -107,7 +128,7 @@ async function parseErrorResponse(res: Response): Promise<ClientError> {
         const code = typeof errObj.code === "string" && errObj.code ? errObj.code : fallback.code;
         const rawMsg = typeof errObj.message === "string" ? errObj.message : "";
         const message = res.status >= 500 || !isSafeUserMessage(rawMsg) ? fallback.message : rawMsg;
-        const details = parseValidationDetails(errObj.details);
+        const details = res.status >= 500 ? undefined : parseValidationDetails(errObj.details);
         return new ClientError({
           kind: fallback.kind,
           code,
@@ -137,7 +158,7 @@ export class HttpProgramClient implements ProgramApiClient {
     this.fetchImpl = fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
-  private async requestJson<T>(path: string, init: RequestInit): Promise<T> {
+  private async requestJsonObject<T extends object>(path: string, init: RequestInit): Promise<T> {
     let response: Response;
     try {
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
@@ -160,8 +181,9 @@ export class HttpProgramClient implements ProgramApiClient {
       throw await parseErrorResponse(response);
     }
 
+    let parsed: unknown;
     try {
-      return (await response.json()) as T;
+      parsed = await response.json();
     } catch {
       throw new ClientError({
         kind: "server",
@@ -170,30 +192,44 @@ export class HttpProgramClient implements ProgramApiClient {
         status: response.status,
       });
     }
+
+    if (!isRecord(parsed)) {
+      throw new ClientError({
+        kind: "server",
+        code: "invalid_response",
+        message: "Received an unreadable response from the program service.",
+        status: response.status,
+      });
+    }
+
+    return parsed as unknown as T;
   }
 
   async listPrograms(): Promise<ProgramSummary[]> {
-    const payload = await this.requestJson<{ programs?: ProgramSummary[] }>("/api/v1/programs", {
-      method: "GET",
-    });
+    const payload = await this.requestJsonObject<{ programs?: ProgramSummary[] }>(
+      "/api/v1/programs",
+      { method: "GET" },
+    );
     return Array.isArray(payload.programs) ? payload.programs : [];
   }
 
   async getProgram(id: string): Promise<Program> {
-    return this.requestJson<Program>(`/api/v1/programs/${encodeURIComponent(id)}`, {
+    const validId = assertValidProgramId(id);
+    return this.requestJsonObject<Program>(`/api/v1/programs/${encodeURIComponent(validId)}`, {
       method: "GET",
     });
   }
 
   async createProgram(name: string, graph: Graph): Promise<Program> {
-    return this.requestJson<Program>("/api/v1/programs", {
+    return this.requestJsonObject<Program>("/api/v1/programs", {
       method: "POST",
       body: JSON.stringify({ name, graph }),
     });
   }
 
   async updateProgram(id: string, name: string, graph: Graph): Promise<Program> {
-    return this.requestJson<Program>(`/api/v1/programs/${encodeURIComponent(id)}`, {
+    const validId = assertValidProgramId(id);
+    return this.requestJsonObject<Program>(`/api/v1/programs/${encodeURIComponent(validId)}`, {
       method: "PUT",
       body: JSON.stringify({ name, graph }),
     });
