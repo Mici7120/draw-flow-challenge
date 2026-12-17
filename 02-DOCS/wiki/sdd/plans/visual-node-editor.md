@@ -16,7 +16,7 @@ status: approved
 
 ## 0. Global Constraints
 
-- **Frontend stack & workspace:** Vue 3 + TypeScript (`"strict": true`, `"noUncheckedIndexedAccess": true`, `vue-tsc --noEmit`) + Vite + DrawFlow (`jerosoler/Drawflow`), managed with `pnpm` on Node 22 (`pnpm-lock.yaml` committed) strictly under `frontend/`. Backend under `backend/` remains untouched in Sub-spec 2; local dev connects via Vite `/api` proxy (`http://localhost:8080`, overridable via `VITE_API_TARGET`).
+- **Frontend stack & workspace:** Vue 3 + TypeScript (`"strict": true`, `"noUncheckedIndexedAccess": true`, `vue-tsc --noEmit`) + Vite + DrawFlow (`jerosoler/Drawflow`), managed with `pnpm` on Node 22 (`pnpm-lock.yaml` committed) strictly under `frontend/`. Backend under `backend/` remains untouched in Sub-spec 2; local dev connects via Vite `/api` proxy (`http://localhost:8081`, overridable via `VITE_API_TARGET`).
 - **Canonical Sub-spec 1 program contract (verbatim):**
   - 9 `NodeKind` values: `"start"`, `"code_block"`, `"number"`, `"variable"`, `"assign"`, `"math"`, `"if_else"`, `"for"`, `"output"`.
   - `Node` (TS alias `GraphNode`): `{ id: string, kind: NodeKind, data: NodeData, position?: { x: number, y: number } }`.
@@ -256,7 +256,7 @@ createDrawflowAdapter(container: HTMLElement, callbacks: DrawflowCallbacks) -> D
 | DrawFlow DOM/SVG event quirks in jsdom or Vue 3 mounting | `jerosoler/Drawflow` reads `getBoundingClientRect` / `offsetLeft` during drag/wire rendering | Flaky tests or desynced node positions/wires | Isolate DrawFlow behind `DrawflowAdapter` (`src/canvas/drawflowAdapter.ts`) with safe numeric guards; keep `workspace.graph` as single source of truth; verify both jsdom unit/component tests and real `vite build` |
 | Inline `<input>` / `<select>` inside DrawFlow nodes hijacked by DrawFlow drag or canvas shortcuts | Pointer/key events bubbling to DrawFlow canvas or `window` | Learners cannot type variable names or numbers smoothly | Stop `mousedown`/`pointerdown` propagation on interactive form controls inside `BlockNodeCard.vue`; gate global canvas shortcuts behind `isEditableTarget(event.target)` |
 | Single-slot wire rejection leaving DrawFlow's visual SVG wire behind | DrawFlow draws its SVG curve before emitting `connectionCreated` | Visual phantom wire not present in canonical `Graph` | On `connectionCreated`, run `validateConnection`; on failure immediately call `editor.removeSingleConnection(...)` and emit accessible announcement |
-| Vite / backend URL mismatch during local dev | Frontend served on `:5173`, Go backend on `:8080` | Failed `Save`/`List`/`Load` due to CORS or wrong host | Configure Vite `/api` proxy → `VITE_API_TARGET` (`http://localhost:8080`) in `vite.config.ts` and relative default base URL `""` in `HttpProgramClient` |
+| Vite / backend URL mismatch during local dev | Frontend served on `:5173`, Go backend on `:8081` | Failed `Save`/`List`/`Load` due to CORS or wrong host | Configure Vite `/api` proxy → `VITE_API_TARGET` (`http://localhost:8081`) in `vite.config.ts` and relative default base URL `""` in `HttpProgramClient` |
 | Exceeding `REVIEW.md` 400-line / 12-file PR review budget | Full greenfield frontend scaffold + UI components | Requires human PR review (no self-merge) | Keep modules small, cohesive, and well-tested per task; open PR for human review at `ship` without self-merging |
 
 **Open decisions**
@@ -283,7 +283,7 @@ createDrawflowAdapter(container: HTMLElement, callbacks: DrawflowCallbacks) -> D
 
 - **T001**
   - *Consumes:* `constitution.md` principles 1, 4–7; `02-DOCS/wiki/sdd/config.yaml`.
-  - *Produces:* `frontend/package.json`, `frontend/pnpm-lock.yaml`, `frontend/tsconfig.json`, `frontend/vite.config.ts` (`/api` proxy to `VITE_API_TARGET ?? "http://localhost:8080"`), `frontend/vitest.config.ts`, `frontend/eslint.config.js`, `frontend/.prettierrc.json`, `frontend/index.html`, `frontend/src/main.ts`, `frontend/scripts/verify.sh` (format check, lint, `vue-tsc --noEmit`, `vitest run --coverage`, `vite build`), updated `02-DOCS/wiki/sdd/config.yaml`.
+  - *Produces:* `frontend/package.json`, `frontend/pnpm-lock.yaml`, `frontend/tsconfig.json`, `frontend/vite.config.ts` (`/api` proxy to `VITE_API_TARGET ?? "http://localhost:8081"`), `frontend/vitest.config.ts`, `frontend/eslint.config.js`, `frontend/.prettierrc.json`, `frontend/index.html`, `frontend/src/main.ts`, `frontend/scripts/verify.sh` (format check, lint, `vue-tsc --noEmit`, `vitest run --coverage`, `vite build`), updated `02-DOCS/wiki/sdd/config.yaml`.
 - **T002**
   - *Consumes:* Sub-spec 1 contract from §0 Global Constraints.
   - *Produces:* `frontend/src/domain/programModel.ts` (`NodeKind`, `NodeData`, `Position`, `GraphNode`, `GraphEdge`, `Graph`, `Program`, `ProgramSummary`, `ValidationIssue`, `PortSpec`, `BlockSpec`, `BLOCK_CATALOG`, `BLOCK_DND_MIME`, `MAX_NODES = 100`, `MAX_NAME_LENGTH = 120`, `createDefaultNode`, `createStarterGraph`, `createEdgeId`), `frontend/src/domain/guardrails.ts` (`canAddBlock`, `validateConnection`, `listCompatibleTargets`, `isValuePortWired`, `validateProgramName`, `nextNonOverlappingPosition`).
