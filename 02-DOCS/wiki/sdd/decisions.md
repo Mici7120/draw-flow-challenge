@@ -91,3 +91,16 @@
 - **why:** Preserves direct manipulation for learners without eye-jumping, avoids dual-model divergence between mouse and keyboard users, leaves clean horizontal space for Sub-spec 3's Live Python & Output panel, and aligns live guardrails with Sub-spec 1's permissive draft save contract.
 - **supersedes:** none
 
+---
+
+## D-0008 — Sub-spec 2 frontend architecture seam (canonical Graph single source of truth + DrawFlow adapter + Vite API proxy)
+- **date:** 2026-12-17
+- **context:** Planning `02-DOCS/wiki/sdd/plans/visual-node-editor.md` required deciding whether DrawFlow's internal DOM/numeric-ID graph or Sub-spec 1's canonical `Graph` is the frontend's source of truth, and how local development connects `frontend/` to `backend/` without unnecessary cross-workspace churn.
+- **options considered:**
+  1. Canonical `Graph` inside `useEditorWorkspace` as single source of truth, paired with a pure TypeScript `src/domain/` layer (`programModel`, `guardrails`, `drawflowCodec`), a thin `DrawflowAdapter` wrapping `jerosoler/Drawflow`, and Vite `/api` proxy (`http://localhost:8080`) keeping `backend/` untouched in Sub-spec 2.
+  2. Treat DrawFlow's `export()` JSON directly as the workspace state and convert on Save, adding CORS middleware to `backend/`.
+- **decision:** Option 1 — canonical `Graph` single source of truth + pure `src/domain/` codec & guardrails + `DrawflowAdapter` + Vite `/api` dev proxy.
+- **why:** Guarantees lossless round-trips with Sub-spec 1, enforces identical live guardrails across both mouse and 100% keyboard port-wiring flows, makes `>= 80%` unit coverage on graph conversion fast and deterministic, prepares a clean reactive `graph` seam for Sub-spec 3's live Python preview, and keeps `backend/` untouched during Sub-spec 2.
+- **supersedes:** none
+
+

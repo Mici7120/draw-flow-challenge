@@ -7,12 +7,12 @@ timestamp: 2026-12-17T14:29:00Z
 topic: sdd
 slug: visual-node-editor
 branch: feat/visual-node-editor
-status: clarified
+status: planned
 ---
 
 # Spec — Visual Node Editor
 
-> Slug: `visual-node-editor` · Status: clarified · Created: 2026-12-17
+> Slug: `visual-node-editor` · Status: planned · Created: 2026-12-17
 > Inherits: [constitution](../constitution.md) · Sub-spec 2 of 3 (builds on [program-model-and-execution](program-model-and-execution.md); followed by Live Code View & Run UI)
 
 ## Problem & why
