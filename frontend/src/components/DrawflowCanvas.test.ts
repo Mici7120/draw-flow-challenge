@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/vue";
 import userEvent from "@testing-library/user-event";
+import axe from "axe-core";
 import { describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import type { ProgramApiClient } from "../api/programClient";
@@ -18,7 +19,7 @@ function makeClient(): ProgramApiClient {
 }
 
 describe("DrawflowCanvas & BlockNodeCard (T007)", () => {
-  it("renders all 9 block kinds with inline editable fields and preserves wired override state (AC-2, AC-3)", async () => {
+  it("renders all 9 block kinds with inline editable fields, negative/decimal typing, wired override state, and zero axe violations (AC-2, AC-3, AC-11)", async () => {
     const user = userEvent.setup();
     const workspace = useEditorWorkspace(makeClient());
 
@@ -28,7 +29,7 @@ describe("DrawflowCanvas & BlockNodeCard (T007)", () => {
       }
     }
 
-    render(DrawflowCanvas, { props: { workspace } });
+    const { container } = render(DrawflowCanvas, { props: { workspace } });
 
     // All 9 blocks appear as accessible groups on the canvas
     expect(await screen.findByRole("group", { name: /^start block/i })).toBeInTheDocument();
@@ -40,17 +41,26 @@ describe("DrawflowCanvas & BlockNodeCard (T007)", () => {
     const numCard = screen.getByRole("group", { name: /^number block/i });
     const varCard = screen.getByRole("group", { name: /^variable block/i });
     const outCard = screen.getByRole("group", { name: /^output block/i });
-
     expect(outCard).toBeInTheDocument();
 
-    // Edit inline fields directly on blocks
+    // Edit inline fields directly on blocks, including replacing a value with "-3.5"
     await user.type(within(assignCard).getByLabelText(/variable name/i), "total");
-    await user.type(within(assignCard).getByLabelText(/value literal/i), "15");
+    const assignLitInput = within(assignCard).getByLabelText(/value literal/i);
+    await user.type(assignLitInput, "15");
     await user.selectOptions(within(mathCard).getByLabelText(/math operator/i), "*");
     await user.selectOptions(within(ifCard).getByLabelText(/comparison operator/i), ">=");
     await user.type(within(forCard).getByLabelText(/loop variable/i), "i");
-    await user.type(within(numCard).getByLabelText(/numeric value/i), "2.5");
+    const numValInput = within(numCard).getByLabelText(/numeric value/i);
+    await user.type(numValInput, "2.5");
+    await user.clear(numValInput);
+    await user.type(numValInput, "-3.5");
     await user.type(within(varCard).getByLabelText(/variable name/i), "total");
+
+    // Pressing Delete inside an inline input after selecting the block must NOT delete the block
+    await user.click(numCard);
+    await user.click(numValInput);
+    await user.keyboard("{Delete}");
+    expect(workspace.graph.value.nodes.some((n) => n.kind === "number")).toBe(true);
 
     const assignNode = workspace.graph.value.nodes.find((n) => n.kind === "assign")!;
     const numNode = workspace.graph.value.nodes.find((n) => n.kind === "number")!;
@@ -59,7 +69,7 @@ describe("DrawflowCanvas & BlockNodeCard (T007)", () => {
     expect(workspace.graph.value.nodes.find((n) => n.kind === "math")?.data.operator).toBe("*");
     expect(workspace.graph.value.nodes.find((n) => n.kind === "if_else")?.data.operator).toBe(">=");
     expect(workspace.graph.value.nodes.find((n) => n.kind === "for")?.data.name).toBe("i");
-    expect(numNode.data.value).toBe(2.5);
+    expect(numNode.data.value).toBe(-3.5);
 
     // Wire Number.value -> Assign.value: inline literal input disables & displays Wired badge,
     // while retaining the fallback value 15 in node.data when disconnected!
@@ -81,9 +91,18 @@ describe("DrawflowCanvas & BlockNodeCard (T007)", () => {
     expect(restoredInput).not.toBeDisabled();
     expect(within(restoredAssignCard).queryByText(/wired/i)).toBeNull();
     expect(restoredInput).toHaveValue("15");
+
+    // Automated axe-core scan on DrawflowCanvas confirms valid ARIA roles on ports & legends
+    const axeResults = await axe.run(container, {
+      rules: {
+        "color-contrast": { enabled: false },
+        region: { enabled: false },
+      },
+    });
+    expect(axeResults.violations).toEqual([]);
   });
 
-  it("places dropped palette blocks at converted canvas coordinates (F-4, AC-2)", async () => {
+  it("places dropped palette blocks at converted canvas coordinates including non-1 zoom (F-4, AC-2)", async () => {
     const workspace = useEditorWorkspace(makeClient());
     render(DrawflowCanvas, { props: { workspace } });
 
@@ -100,12 +119,14 @@ describe("DrawflowCanvas & BlockNodeCard (T007)", () => {
       toJSON: () => ({}),
     });
 
+    workspace.zoomIn();
+    workspace.zoomIn(); // zoom = 1.2
     workspace.setPan({ x: 20, y: 10 });
     const dropEvent = new MouseEvent("drop", {
       bubbles: true,
       cancelable: true,
-      clientX: 420,
-      clientY: 260,
+      clientX: 480,
+      clientY: 300,
     });
     Object.defineProperty(dropEvent, "dataTransfer", {
       value: {
@@ -116,11 +137,11 @@ describe("DrawflowCanvas & BlockNodeCard (T007)", () => {
 
     const added = workspace.graph.value.nodes.find((n) => n.kind === "number");
     expect(added).toBeDefined();
-    // (420 - 100 - 20) / 1 = 300, (260 - 50 - 10) / 1 = 200
+    // (480 - 100 - 20) / 1.2 = 300, (300 - 50 - 10) / 1.2 = 200
     expect(added?.position).toEqual({ x: 300, y: 200 });
   });
 
-  it("supports keyboard arrow nudging (16px / 48px), C wiring trigger, and Delete on focused blocks (AC-4)", async () => {
+  it("supports keyboard arrow nudging (16px / 48px), C wiring trigger, and deleting blocks down to empty canvas without losing focus (AC-4)", async () => {
     const user = userEvent.setup();
     const workspace = useEditorWorkspace(makeClient());
     const assign = workspace.addBlock("assign", { x: 200, y: 150 })!;
@@ -150,18 +171,29 @@ describe("DrawflowCanvas & BlockNodeCard (T007)", () => {
     assignCard.focus();
     await user.keyboard("{Delete}");
     expect(workspace.graph.value.nodes.find((n) => n.id === assign.id)).toBeUndefined();
+
+    // Deleting the last remaining Start block moves focus to the canvas region, never body
+    const startCard = await screen.findByRole("group", { name: /^start block/i });
+    startCard.focus();
+    await user.keyboard("{Delete}");
+    await nextTick();
+    await nextTick();
+    expect(workspace.blockCount.value).toBe(0);
+    expect(screen.getByRole("region", { name: /program canvas/i })).toHaveFocus();
   });
 
-  it("immediately rolls back invalid DrawFlow connections when onConnectionRequested returns false (AC-5)", () => {
+  it("rolls back invalid/occupied DrawFlow wires in DOM and syncs nudged positions to DrawFlow live data (AC-5)", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
 
     const workspace = useEditorWorkspace(makeClient());
-    const num = workspace.addBlock("number", { x: 100, y: 240 })!;
+    const num1 = workspace.addBlock("number", { x: 100, y: 240 })!;
+    const num2 = workspace.addBlock("number", { x: 100, y: 380 })!;
     const assign = workspace.addBlock("assign", { x: 360, y: 120 })!;
 
     const adapter = createDrawflowAdapter(container, {
       onNodeMoved: (id, pos) => workspace.moveNode(id, pos),
+      onNodeRemoved: (id) => workspace.deleteNode(id),
       onConnectionRequested: (s, sp, t, tp) => workspace.connectPorts(s, sp, t, tp),
       onConnectionRemoved: (s, sp, t, tp) => workspace.disconnectPorts(s, sp, t, tp),
       onNodeSelected: (id) => workspace.selectNode(id),
@@ -169,16 +201,31 @@ describe("DrawflowCanvas & BlockNodeCard (T007)", () => {
     });
 
     const slots = adapter.syncFromGraph(workspace.graph.value, workspace.selectedNodeId.value);
-    expect(slots.size).toBe(3);
+    expect(slots.size).toBe(4);
+    expect(container.tabIndex).toBe(-1);
 
-    // Attempt incompatible Number.value -> Assign.in via real DrawFlow connection event
-    adapter.simulateConnectionForTest?.(num.id, "value", assign.id, "in");
+    // Attempt incompatible Number.value -> Assign.in -> rejected & zero DOM connections remain
+    adapter.simulateConnectionForTest(num1.id, "value", assign.id, "in");
     expect(workspace.graph.value.edges).toHaveLength(0);
+    expect(container.querySelectorAll(".connection")).toHaveLength(0);
     expect(workspace.announcementPriority.value).toBe("assertive");
 
-    // Attempt valid Number.value -> Assign.value -> persists cleanly
-    adapter.simulateConnectionForTest?.(num.id, "value", assign.id, "value");
+    // Valid wire Number1.value -> Assign.value persists
+    adapter.simulateConnectionForTest(num1.id, "value", assign.id, "value");
     expect(workspace.graph.value.edges).toHaveLength(1);
+    expect(container.querySelectorAll(".connection")).toHaveLength(1);
+
+    // Second wire into occupied single-slot Assign.value is rejected and original wire stays intact
+    adapter.simulateConnectionForTest(num2.id, "value", assign.id, "value");
+    expect(workspace.graph.value.edges).toHaveLength(1);
+    expect(workspace.graph.value.edges[0]?.source).toBe(num1.id);
+    expect(container.querySelectorAll(".connection")).toHaveLength(1);
+
+    // Nudging updates DrawFlow's live internal node coordinates in place
+    workspace.selectNode(assign.id);
+    workspace.nudgeSelectedNode(48, 16);
+    adapter.syncFromGraph(workspace.graph.value, workspace.selectedNodeId.value);
+    expect(adapter.getInternalPositionForTest(assign.id)).toEqual({ x: 408, y: 136 });
 
     adapter.destroy();
     container.remove();

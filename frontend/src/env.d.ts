@@ -42,15 +42,19 @@ declare module "drawflow" {
   }
 
   export default class Drawflow {
+    drawflow: DrawflowExportPayload;
     zoom: number;
     zoom_max: number;
     zoom_min: number;
     zoom_value: number;
+    zoom_last_value: number;
     canvas_x: number;
     canvas_y: number;
     reroute: boolean;
     editor_mode: "edit" | "fixed" | "view";
     precanvas: HTMLElement | null;
+    node_selected: HTMLElement | null;
+    connection_selected: HTMLElement | null;
 
     constructor(container: HTMLElement, render?: unknown, parent?: unknown);
     start(): void;

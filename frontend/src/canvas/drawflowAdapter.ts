@@ -4,6 +4,7 @@ import { BLOCK_CATALOG, type Graph, type NodeKind, type Position } from "../doma
 
 export interface DrawflowCallbacks {
   onNodeMoved(nodeId: string, pos: Position): void;
+  onNodeRemoved?(nodeId: string): void;
   onConnectionRequested(
     sourceId: string,
     sourcePort: string,
@@ -24,6 +25,7 @@ export interface DrawflowAdapter {
   syncFromGraph(graph: Graph, selectedNodeId: string | null): Map<string, HTMLElement>;
   setZoom(zoom: number): void;
   setPan(pan: Position): void;
+  getInternalPositionForTest(nodeId: string): Position | null;
   simulateConnectionForTest(
     sourceId: string,
     sourcePort: string,
@@ -46,11 +48,21 @@ interface RawTranslateEvent {
 }
 
 function topologySignature(graph: Graph): string {
-  const nodesSig = graph.nodes.map((n) => `${n.id}|${n.kind}`).join(";");
-  const edgesSig = graph.edges
-    .map((e) => `${e.source}:${e.source_port}->${e.target}:${e.target_port}`)
-    .join(";");
-  return `${nodesSig}#${edgesSig}`;
+  return JSON.stringify({
+    nodes: graph.nodes.map((n) => [n.id, n.kind]),
+    edges: graph.edges.map((e) => [e.source, e.source_port, e.target, e.target_port]),
+  });
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") {
+    return true;
+  }
+  return target.isContentEditable || Boolean(target.closest('[contenteditable="true"]'));
 }
 
 export function createDrawflowAdapter(
@@ -63,6 +75,8 @@ export function createDrawflowAdapter(
   editor.zoom_max = 2.0;
   editor.zoom_value = 0.1;
   editor.start();
+  // Remove unlabeled DrawFlow host container from Tab order; focus lives on accessible block cards.
+  container.tabIndex = -1;
 
   let canonicalToDfId: Record<string, string> = {};
   let dfToCanonicalId: Record<string, string> = {};
@@ -71,6 +85,32 @@ export function createDrawflowAdapter(
   let slotMap = new Map<string, HTMLElement>();
   let suppressEvents = false;
   let currentPan: Position = { x: 0, y: 0 };
+
+  // Prevent DrawFlow's native key(e) handler from deleting nodes when Delete/Backspace fires
+  // inside inline inputs or on our accessible BlockNodeCard (which manages deletion via workspace).
+  // Keep Delete working when an SVG connection wire is selected directly on the canvas.
+  const handleContainerKeydownCapture = (event: KeyboardEvent): void => {
+    if (event.key !== "Delete" && event.key !== "Backspace") {
+      return;
+    }
+    const target = event.target;
+    if (isEditableElement(target)) {
+      event.stopPropagation();
+      return;
+    }
+    if (target instanceof HTMLElement && target.closest(".block-card")) {
+      // Allow BlockNodeCard's own keydown handler to run, but clear DrawFlow's node_selected
+      // so DrawFlow's bubbling listener cannot perform a second unsynchronized DOM deletion.
+      editor.node_selected = null;
+    }
+  };
+  container.addEventListener("keydown", handleContainerKeydownCapture, true);
+
+  function applyTransform(): void {
+    if (editor.precanvas) {
+      editor.precanvas.style.transform = `translate(${currentPan.x}px, ${currentPan.y}px) scale(${editor.zoom})`;
+    }
+  }
 
   function decorateNodesAndCollectSlots(graph: Graph): Map<string, HTMLElement> {
     const nextSlots = new Map<string, HTMLElement>();
@@ -90,6 +130,7 @@ export function createDrawflowAdapter(
         const dot = nodeEl.querySelector<HTMLElement>(`.input.input_${idx + 1}`);
         if (dot) {
           dot.title = `${port.label} (${port.family} input)`;
+          dot.setAttribute("role", "img");
           dot.setAttribute("aria-label", `${spec.label} ${port.label} ${port.family} input`);
           dot.dataset.portFamily = port.family;
           dot.dataset.portName = port.name;
@@ -99,6 +140,7 @@ export function createDrawflowAdapter(
         const dot = nodeEl.querySelector<HTMLElement>(`.output.output_${idx + 1}`);
         if (dot) {
           dot.title = `${port.label} (${port.family} output)`;
+          dot.setAttribute("role", "img");
           dot.setAttribute("aria-label", `${spec.label} ${port.label} ${port.family} output`);
           dot.dataset.portFamily = port.family;
           dot.dataset.portName = port.name;
@@ -153,13 +195,23 @@ export function createDrawflowAdapter(
     if (!canonicalId) {
       return;
     }
-    const exported = editor.export();
-    const record = exported.drawflow?.Home?.data?.[dfId];
+    const record = editor.drawflow?.drawflow?.Home?.data?.[dfId];
     if (!record) {
       return;
     }
     if (Number.isFinite(record.pos_x) && Number.isFinite(record.pos_y)) {
       callbacks.onNodeMoved(canonicalId, { x: record.pos_x, y: record.pos_y });
+    }
+  };
+
+  const handleNodeRemoved = (rawId: unknown): void => {
+    if (suppressEvents) {
+      return;
+    }
+    const dfId = String(rawId);
+    const canonicalId = dfToCanonicalId[dfId];
+    if (canonicalId) {
+      callbacks.onNodeRemoved?.(canonicalId);
     }
   };
 
@@ -235,6 +287,7 @@ export function createDrawflowAdapter(
   };
 
   editor.on("nodeMoved", handleNodeMoved);
+  editor.on("nodeRemoved", handleNodeRemoved);
   editor.on("connectionCreated", handleConnectionCreated);
   editor.on("connectionRemoved", handleConnectionRemoved);
   editor.on("nodeSelected", handleNodeSelected);
@@ -242,8 +295,10 @@ export function createDrawflowAdapter(
   editor.on("translate", handleTranslate);
 
   function syncPositionsInPlace(graph: Graph): void {
-    const exported = editor.export();
-    const dfData = exported.drawflow?.Home?.data;
+    const dfData = editor.drawflow?.drawflow?.Home?.data;
+    if (!dfData) {
+      return;
+    }
     for (const node of graph.nodes) {
       if (!node.position) {
         continue;
@@ -252,15 +307,19 @@ export function createDrawflowAdapter(
       if (!dfId) {
         continue;
       }
+      const record = dfData[dfId];
+      if (!record) {
+        continue;
+      }
+      if (record.pos_x === node.position.x && record.pos_y === node.position.y) {
+        continue;
+      }
+      record.pos_x = node.position.x;
+      record.pos_y = node.position.y;
       const nodeEl = container.querySelector<HTMLElement>(`#node-${dfId}`);
       if (nodeEl) {
         nodeEl.style.left = `${node.position.x}px`;
         nodeEl.style.top = `${node.position.y}px`;
-      }
-      const record = dfData?.[dfId];
-      if (record) {
-        record.pos_x = node.position.x;
-        record.pos_y = node.position.y;
       }
       try {
         editor.updateConnectionNodes(`node-${dfId}`);
@@ -286,6 +345,8 @@ export function createDrawflowAdapter(
 
       suppressEvents = true;
       try {
+        editor.node_selected = null;
+        editor.connection_selected = null;
         editor.import(converted.exportData as unknown as Parameters<Drawflow["import"]>[0], false);
       } finally {
         suppressEvents = false;
@@ -305,19 +366,36 @@ export function createDrawflowAdapter(
       return;
     }
     editor.zoom = zoom;
-    editor.zoom_refresh();
+    editor.zoom_last_value = zoom;
+    applyTransform();
   }
 
   function setPan(pan: Position): void {
     if (!Number.isFinite(pan.x) || !Number.isFinite(pan.y)) {
       return;
     }
-    currentPan = { x: pan.x, y: pan.y };
-    editor.canvas_x = pan.x;
-    editor.canvas_y = pan.y;
-    if (editor.precanvas) {
-      editor.precanvas.style.transform = `translate(${pan.x}px, ${pan.y}px) scale(${editor.zoom})`;
+    const nextX = Math.round(pan.x);
+    const nextY = Math.round(pan.y);
+    // Avoid echoing DrawFlow's own mid-drag translate events back into canvas_x/canvas_y.
+    if (nextX === currentPan.x && nextY === currentPan.y) {
+      return;
     }
+    currentPan = { x: nextX, y: nextY };
+    editor.canvas_x = nextX;
+    editor.canvas_y = nextY;
+    applyTransform();
+  }
+
+  function getInternalPositionForTest(nodeId: string): Position | null {
+    const dfId = canonicalToDfId[nodeId];
+    if (!dfId) {
+      return null;
+    }
+    const record = editor.drawflow?.drawflow?.Home?.data?.[dfId];
+    if (!record) {
+      return null;
+    }
+    return { x: record.pos_x, y: record.pos_y };
   }
 
   function simulateConnectionForTest(
@@ -342,7 +420,9 @@ export function createDrawflowAdapter(
   }
 
   function destroy(): void {
+    container.removeEventListener("keydown", handleContainerKeydownCapture, true);
     editor.removeListener("nodeMoved", handleNodeMoved);
+    editor.removeListener("nodeRemoved", handleNodeRemoved);
     editor.removeListener("connectionCreated", handleConnectionCreated);
     editor.removeListener("connectionRemoved", handleConnectionRemoved);
     editor.removeListener("nodeSelected", handleNodeSelected);
@@ -361,6 +441,7 @@ export function createDrawflowAdapter(
     syncFromGraph,
     setZoom,
     setPan,
+    getInternalPositionForTest,
     simulateConnectionForTest,
     destroy,
   };

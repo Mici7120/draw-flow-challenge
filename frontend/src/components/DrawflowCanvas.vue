@@ -22,7 +22,14 @@ function syncCanvas(): void {
   );
 }
 
-function isInteractiveChildOrDialogFocused(): boolean {
+function isModalOpenOrEditableFocused(): boolean {
+  if (
+    props.workspace.wiringSession.value !== null ||
+    props.workspace.pendingDiscard.value !== null ||
+    props.workspace.isShortcutsOpen.value
+  ) {
+    return true;
+  }
   const active = document.activeElement;
   if (!active) {
     return false;
@@ -35,8 +42,12 @@ function isInteractiveChildOrDialogFocused(): boolean {
 }
 
 function focusSelectedCardIfSafe(): void {
+  if (!regionRef.value || isModalOpenOrEditableFocused()) {
+    return;
+  }
   const id = props.workspace.selectedNodeId.value;
-  if (!id || !regionRef.value || isInteractiveChildOrDialogFocused()) {
+  if (!id) {
+    regionRef.value.focus();
     return;
   }
   const cards = regionRef.value.querySelectorAll<HTMLElement>(".block-card[data-node-id]");
@@ -54,6 +65,7 @@ onMounted(() => {
   }
   adapter = createDrawflowAdapter(canvasHostRef.value, {
     onNodeMoved: (nodeId, pos) => props.workspace.moveNode(nodeId, pos),
+    onNodeRemoved: (nodeId) => props.workspace.deleteNode(nodeId),
     onConnectionRequested: (sourceId, sourcePort, targetId, targetPort) =>
       props.workspace.connectPorts(sourceId, sourcePort, targetId, targetPort),
     onConnectionRemoved: (sourceId, sourcePort, targetId, targetPort) =>
@@ -74,8 +86,16 @@ onBeforeUnmount(() => {
 
 watch(
   () => props.workspace.graph.value,
-  () => {
+  async (nextGraph, prevGraph) => {
+    const addedBlock = prevGraph !== undefined && nextGraph.nodes.length > prevGraph.nodes.length;
+    const removedLastBlock =
+      prevGraph !== undefined && prevGraph.nodes.length > 0 && nextGraph.nodes.length === 0;
     syncCanvas();
+    if (addedBlock || removedLastBlock) {
+      await nextTick();
+      await nextTick();
+      focusSelectedCardIfSafe();
+    }
   },
 );
 
@@ -84,7 +104,6 @@ watch(
   async () => {
     syncCanvas();
     await nextTick();
-    // Only focus when canvas or body already holds focus (never steal from toolbar/palette/inputs)
     const active = document.activeElement;
     if (active === document.body || (active && regionRef.value?.contains(active))) {
       focusSelectedCardIfSafe();
@@ -132,6 +151,7 @@ defineExpose({ focusSelectedCard: focusSelectedCardIfSafe });
     class="canvas-region"
     role="region"
     aria-label="Program canvas"
+    tabindex="-1"
     @dragover.prevent
     @drop.prevent="onDrop"
   >
@@ -162,6 +182,10 @@ defineExpose({ focusSelectedCard: focusSelectedCardIfSafe });
   height: 100%;
 }
 
+.drawflow-host :deep(.drawflow) {
+  transform-origin: 0 0;
+}
+
 .drawflow-host :deep(.drawflow-node) {
   background: transparent;
   border: none;
@@ -178,14 +202,22 @@ defineExpose({ focusSelectedCard: focusSelectedCardIfSafe });
 
 .drawflow-host :deep(.drawflow-node .input),
 .drawflow-host :deep(.drawflow-node .output) {
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
   border: 2px solid var(--color-surface);
+}
+
+.drawflow-host :deep(.drawflow-node .input) {
+  left: -12px;
+}
+
+.drawflow-host :deep(.drawflow-node .output) {
+  right: -12px;
 }
 
 .drawflow-host :deep(.drawflow-node [data-port-family="flow"]) {
   background: var(--color-flow-port);
-  border-radius: 3px;
+  border-radius: 4px;
 }
 
 .drawflow-host :deep(.drawflow-node [data-port-family="value"]) {

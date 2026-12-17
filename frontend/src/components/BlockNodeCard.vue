@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, reactive, watch } from "vue";
 import { isValuePortWired } from "../domain/guardrails";
 import {
   BLOCK_CATALOG,
@@ -10,6 +10,9 @@ import {
 } from "../domain/programModel";
 import type { EditorWorkspace } from "../state/useEditorWorkspace";
 
+type NumericField = "value" | "left" | "right" | "from" | "to";
+const NUMERIC_FIELDS: readonly NumericField[] = ["value", "left", "right", "from", "to"];
+
 const props = defineProps<{
   node: GraphNode;
   workspace: EditorWorkspace;
@@ -19,12 +22,36 @@ const spec = computed(() => BLOCK_CATALOG[props.node.kind]);
 const isSelected = computed(() => props.workspace.selectedNodeId.value === props.node.id);
 const accessibleLabel = computed(() => `${spec.value.label} block (${props.node.id})`);
 
-function isWired(portName: string): boolean {
-  return isValuePortWired(props.workspace.graph.value, props.node.id, portName);
-}
-
 function formatNumberValue(val: number | undefined): string {
   return val === undefined ? "" : String(val);
+}
+
+// Local string drafts preserve intermediate numeric typing states ("-", "-.", ".5", "2.")
+// while workspace.graph strictly stores `number | undefined`.
+const numberDrafts = reactive<Record<NumericField, string>>({
+  value: formatNumberValue(props.node.data.value),
+  left: formatNumberValue(props.node.data.left),
+  right: formatNumberValue(props.node.data.right),
+  from: formatNumberValue(props.node.data.from),
+  to: formatNumberValue(props.node.data.to),
+});
+
+watch(
+  () => props.node.data,
+  (data) => {
+    for (const field of NUMERIC_FIELDS) {
+      const externalVal = data[field];
+      const parsedDraft = parseOptionalNumber(numberDrafts[field]);
+      if (externalVal !== parsedDraft) {
+        numberDrafts[field] = formatNumberValue(externalVal);
+      }
+    }
+  },
+  { deep: true },
+);
+
+function isWired(portName: string): boolean {
+  return isValuePortWired(props.workspace.graph.value, props.node.id, portName);
 }
 
 function onTextField(field: "name" | "operator", event: Event): void {
@@ -37,10 +64,15 @@ function onTextField(field: "name" | "operator", event: Event): void {
   }
 }
 
-function onNumberField(field: "value" | "left" | "right" | "from" | "to", event: Event): void {
+function onNumberField(field: NumericField, event: Event): void {
   const target = event.target as HTMLInputElement;
+  numberDrafts[field] = target.value;
   const parsed = parseOptionalNumber(target.value);
   props.workspace.updateNodeData(props.node.id, { [field]: parsed });
+}
+
+function onNumberBlur(field: NumericField): void {
+  numberDrafts[field] = formatNumberValue(props.node.data[field]);
 }
 
 function onCardFocus(): void {
@@ -58,28 +90,34 @@ function onCardKeydown(event: KeyboardEvent): void {
   switch (event.key) {
     case "ArrowUp":
       event.preventDefault();
+      event.stopPropagation();
       props.workspace.nudgeSelectedNode(0, -step);
       break;
     case "ArrowDown":
       event.preventDefault();
+      event.stopPropagation();
       props.workspace.nudgeSelectedNode(0, step);
       break;
     case "ArrowLeft":
       event.preventDefault();
+      event.stopPropagation();
       props.workspace.nudgeSelectedNode(-step, 0);
       break;
     case "ArrowRight":
       event.preventDefault();
+      event.stopPropagation();
       props.workspace.nudgeSelectedNode(step, 0);
       break;
     case "c":
     case "C":
       event.preventDefault();
+      event.stopPropagation();
       props.workspace.openWiringSession(props.node.id);
       break;
     case "Delete":
     case "Backspace":
       event.preventDefault();
+      event.stopPropagation();
       props.workspace.deleteNode(props.node.id);
       break;
     default:
@@ -150,8 +188,9 @@ function onCardKeydown(event: KeyboardEvent): void {
           inputmode="decimal"
           class="field-input"
           placeholder="0"
-          :value="formatNumberValue(node.data.value)"
+          :value="numberDrafts.value"
           @input="onNumberField('value', $event)"
+          @blur="onNumberBlur('value')"
         />
       </template>
 
@@ -188,8 +227,9 @@ function onCardKeydown(event: KeyboardEvent): void {
           class="field-input"
           placeholder="0"
           :disabled="isWired('value')"
-          :value="formatNumberValue(node.data.value)"
+          :value="numberDrafts.value"
           @input="onNumberField('value', $event)"
+          @blur="onNumberBlur('value')"
         />
       </template>
 
@@ -215,8 +255,9 @@ function onCardKeydown(event: KeyboardEvent): void {
           class="field-input"
           placeholder="0"
           :disabled="isWired('left')"
-          :value="formatNumberValue(node.data.left)"
+          :value="numberDrafts.left"
           @input="onNumberField('left', $event)"
+          @blur="onNumberBlur('left')"
         />
 
         <div class="field-header-row">
@@ -230,8 +271,9 @@ function onCardKeydown(event: KeyboardEvent): void {
           class="field-input"
           placeholder="0"
           :disabled="isWired('right')"
-          :value="formatNumberValue(node.data.right)"
+          :value="numberDrafts.right"
           @input="onNumberField('right', $event)"
+          @blur="onNumberBlur('right')"
         />
       </template>
 
@@ -257,8 +299,9 @@ function onCardKeydown(event: KeyboardEvent): void {
           class="field-input"
           placeholder="0"
           :disabled="isWired('left')"
-          :value="formatNumberValue(node.data.left)"
+          :value="numberDrafts.left"
           @input="onNumberField('left', $event)"
+          @blur="onNumberBlur('left')"
         />
 
         <div class="field-header-row">
@@ -272,8 +315,9 @@ function onCardKeydown(event: KeyboardEvent): void {
           class="field-input"
           placeholder="0"
           :disabled="isWired('right')"
-          :value="formatNumberValue(node.data.right)"
+          :value="numberDrafts.right"
           @input="onNumberField('right', $event)"
+          @blur="onNumberBlur('right')"
         />
       </template>
 
@@ -299,8 +343,9 @@ function onCardKeydown(event: KeyboardEvent): void {
           class="field-input"
           placeholder="1"
           :disabled="isWired('from')"
-          :value="formatNumberValue(node.data.from)"
+          :value="numberDrafts.from"
           @input="onNumberField('from', $event)"
+          @blur="onNumberBlur('from')"
         />
 
         <div class="field-header-row">
@@ -314,8 +359,9 @@ function onCardKeydown(event: KeyboardEvent): void {
           class="field-input"
           placeholder="5"
           :disabled="isWired('to')"
-          :value="formatNumberValue(node.data.to)"
+          :value="numberDrafts.to"
           @input="onNumberField('to', $event)"
+          @blur="onNumberBlur('to')"
         />
       </template>
 
@@ -331,13 +377,14 @@ function onCardKeydown(event: KeyboardEvent): void {
           class="field-input"
           placeholder="0"
           :disabled="isWired('value')"
-          :value="formatNumberValue(node.data.value)"
+          :value="numberDrafts.value"
           @input="onNumberField('value', $event)"
+          @blur="onNumberBlur('value')"
         />
       </template>
     </div>
 
-    <div class="port-legend" aria-label="Block ports">
+    <div class="port-legend" role="group" aria-label="Block ports">
       <div v-if="spec.inputs.length > 0" class="port-column">
         <span
           v-for="port in spec.inputs"
@@ -346,6 +393,7 @@ function onCardKeydown(event: KeyboardEvent): void {
         >
           <span aria-hidden="true">{{ port.family === "flow" ? "◆" : "●" }}</span>
           In: {{ port.label }}
+          <span class="sr-only"> ({{ port.family }})</span>
         </span>
       </div>
       <div v-if="spec.outputs.length > 0" class="port-column port-column--out">
@@ -355,6 +403,7 @@ function onCardKeydown(event: KeyboardEvent): void {
           :class="['port-chip', `port-chip--${port.family}`]"
         >
           Out: {{ port.label }}
+          <span class="sr-only"> ({{ port.family }})</span>
           <span aria-hidden="true">{{ port.family === "flow" ? "◆" : "●" }}</span>
         </span>
       </div>
