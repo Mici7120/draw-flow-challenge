@@ -3,13 +3,19 @@ import { computed, nextTick, ref } from "vue";
 import type { EditorWorkspace } from "../state/useEditorWorkspace";
 
 const props = defineProps<{ workspace: EditorWorkspace }>();
+const emit = defineEmits<{ (e: "focus-block", blockId: string): void }>();
 const nameInputRef = ref<HTMLInputElement | null>(null);
+const codeToggleRef = ref<HTMLButtonElement | null>(null);
 const isSaving = ref(false);
 
 const zoomPercent = computed(() => `${Math.round(props.workspace.zoom.value * 100)}%`);
 
 function focusNameInput(): void {
   nameInputRef.value?.focus();
+}
+
+function focusCodeToggle(): void {
+  codeToggleRef.value?.focus();
 }
 
 function onNameInput(event: Event): void {
@@ -43,7 +49,14 @@ async function handleSaveAsNew(): Promise<void> {
   }
 }
 
-defineExpose({ focusNameInput });
+async function handleRun(): Promise<void> {
+  const res = await props.workspace.runProgram();
+  if (res === null && props.workspace.highlightedBlockIds.value[0]) {
+    emit("focus-block", props.workspace.highlightedBlockIds.value[0]);
+  }
+}
+
+defineExpose({ focusNameInput, focusCodeToggle });
 </script>
 
 <template>
@@ -103,6 +116,17 @@ defineExpose({ focusNameInput });
       <button type="button" :disabled="workspace.isBusy.value" @click="handleSaveAsNew">
         Save As New
       </button>
+      <button
+        type="button"
+        class="btn-run"
+        :disabled="workspace.isRunning.value"
+        :aria-busy="workspace.isRunning.value ? 'true' : undefined"
+        title="Run current program draft (Ctrl/Cmd+Enter)"
+        @click="handleRun"
+      >
+        <span aria-hidden="true">{{ workspace.isRunning.value ? "◌" : "▶" }}</span>
+        {{ workspace.isRunning.value ? "Running…" : "Run" }}
+      </button>
     </div>
 
     <div class="toolbar-view" role="group" aria-label="Canvas zoom controls">
@@ -125,6 +149,16 @@ defineExpose({ focusNameInput });
         @click="workspace.openShortcuts()"
       >
         ?
+      </button>
+      <button
+        ref="codeToggleRef"
+        type="button"
+        :aria-expanded="workspace.isCodePanelOpen.value ? 'true' : 'false'"
+        aria-controls="code-run-panel"
+        title="Toggle Code & Run panel (Ctrl/Cmd+J)"
+        @click="workspace.toggleCodePanel()"
+      >
+        Code &amp; Run
       </button>
       <button
         type="button"

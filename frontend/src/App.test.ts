@@ -265,4 +265,72 @@ describe("App full workspace integration (T008)", () => {
     window.dispatchEvent(afterUnmountUnload);
     expect(afterUnmountUnload.defaultPrevented).toBe(false);
   });
+
+  it("supports Sub-spec 3 Code & Run default open, Ctrl+J focus restore, Ctrl+Enter from input auto-open, invalid block highlight, and zero axe violations (AC-1, AC-4, AC-5, AC-11)", async () => {
+    const user = userEvent.setup();
+    const { client, spies } = createTestClient();
+    spies.runDraft.mockResolvedValue({
+      status: "succeeded",
+      python_code: "",
+      output: "",
+      output_truncated: false,
+      variables: {},
+    });
+
+    const { container } = render(App, { props: { client } });
+
+    // Code & Run starts open alongside starter Start block
+    const codePanel = screen.getByRole("complementary", { name: /code and run/i });
+    expect(codePanel).toBeInTheDocument();
+    const closeBtn = within(codePanel).getByRole("button", { name: /close code and run panel/i });
+    closeBtn.focus();
+
+    // Ctrl+J closes Code & Run and restores focus to toolbar Code & Run toggle
+    await user.keyboard("{Control>}j{/Control}");
+    await nextTick();
+    expect(screen.queryByRole("complementary", { name: /code and run/i })).toBeNull();
+    expect(screen.getByRole("button", { name: /^code & run$/i })).toHaveFocus();
+
+    // Ctrl+J inside an editable input is suppressed (panel stays closed)
+    const nameInput = screen.getByLabelText(/program name/i);
+    nameInput.focus();
+    await user.keyboard("{Control>}j{/Control}");
+    expect(screen.queryByRole("complementary", { name: /code and run/i })).toBeNull();
+
+    // Ctrl+Enter inside an editable input auto-opens Code & Run and executes the draft
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    const reopenedPanel = await screen.findByRole("complementary", { name: /code and run/i });
+    expect(reopenedPanel).toBeInTheDocument();
+    expect(spies.runDraft).toHaveBeenCalledTimes(1);
+    expect(await within(reopenedPanel).findByText(/succeeded/i)).toBeInTheDocument();
+
+    // Adding an unconnected block and running highlights it with Issue badge & focuses it
+    await user.click(screen.getByRole("button", { name: /add output block/i }));
+    spies.runDraft.mockClear();
+    await user.click(
+      within(screen.getByRole("group", { name: /program actions/i })).getByRole("button", {
+        name: /^run$/i,
+      }),
+    );
+    expect(spies.runDraft).not.toHaveBeenCalled();
+    const outputCard = await screen.findByRole("group", {
+      name: /^output block.*has validation issue/i,
+    });
+    expect(outputCard).toHaveClass("block-card--highlighted");
+    expect(within(outputCard).getByText(/issue/i)).toBeInTheDocument();
+    expect(outputCard).toHaveFocus();
+
+    // Open shortcuts dialog and verify Ctrl+Enter & Ctrl+J are blocked while modal is open
+    await user.keyboard("?");
+    expect(await screen.findByRole("dialog", { name: /keyboard shortcuts/i })).toBeInTheDocument();
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    expect(spies.runDraft).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+
+    // Full axe-core audit with Code & Run open & populated validation issues
+    const axeResults = await axe.run(container, {
+      rules: { "color-contrast": { enabled: false } },
+    });
+    expect(axeResults.violations).toEqual([]);
+  });
 });
