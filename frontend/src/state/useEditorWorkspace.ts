@@ -1,5 +1,5 @@
 import { computed, ref, type ComputedRef, type Ref } from "vue";
-import { ClientError, type ProgramApiClient } from "../api/programClient";
+import { ClientError, type ProgramApiClient, type RunResult } from "../api/programClient";
 import { drawflowToGraph, graphToDrawflow } from "../domain/drawflowCodec";
 import {
   canAddBlock,
@@ -21,6 +21,7 @@ import {
   createEdgeId,
   createStarterGraph,
 } from "../domain/programModel";
+import { previewProgram, type PreviewResult } from "../domain/pythonPreview";
 
 export interface BannerError {
   message: string;
@@ -34,7 +35,12 @@ export interface WiringSession {
   nodeId: string;
 }
 
-type BannerSource = "list" | "load" | "save" | null;
+export interface CopyStatus {
+  kind: "success" | "error";
+  message: string;
+}
+
+type BannerSource = "list" | "load" | "save" | "run" | null;
 
 export interface EditorWorkspace {
   programId: Readonly<Ref<string | null>>;
@@ -46,8 +52,15 @@ export interface EditorWorkspace {
   pan: Readonly<Ref<Position>>;
   savedPrograms: Readonly<Ref<ProgramSummary[]>>;
   isDrawerOpen: Readonly<Ref<boolean>>;
+  isCodePanelOpen: Readonly<Ref<boolean>>;
   isLoadingList: Readonly<Ref<boolean>>;
   isBusy: Readonly<Ref<boolean>>;
+  isRunning: Readonly<Ref<boolean>>;
+  codePreview: ComputedRef<PreviewResult>;
+  runResult: Readonly<Ref<RunResult | null>>;
+  isRunOutdated: Readonly<Ref<boolean>>;
+  highlightedBlockIds: Readonly<Ref<string[]>>;
+  copyStatus: Readonly<Ref<CopyStatus | null>>;
   nameError: Readonly<Ref<string | null>>;
   bannerError: Readonly<Ref<BannerError | null>>;
   liveAnnouncement: Readonly<Ref<string>>;
@@ -80,6 +93,15 @@ export interface EditorWorkspace {
   toggleDrawer(): Promise<void>;
   openDrawer(): Promise<void>;
   closeDrawer(): void;
+  openCodePanel(): void;
+  closeCodePanel(): void;
+  toggleCodePanel(): void;
+  setCompactViewport(compact: boolean): void;
+  runProgram(): Promise<RunResult | null>;
+  clearRunResults(): void;
+  highlightBlock(blockId: string): void;
+  clearBlockHighlights(): void;
+  reportCopyStatus(kind: "success" | "error", message: string): void;
   refreshSavedPrograms(): Promise<void>;
   zoomIn(): void;
   zoomOut(): void;
@@ -174,8 +196,14 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
   const pan = ref<Position>({ x: 0, y: 0 });
   const savedPrograms = ref<ProgramSummary[]>([]);
   const isDrawerOpen = ref(false);
+  const isCodePanelOpen = ref(true);
   const isLoadingList = ref(false);
   const isBusy = ref(false);
+  const isRunning = ref(false);
+  const runResult = ref<RunResult | null>(null);
+  const isRunOutdated = ref(false);
+  const highlightedBlockIds = ref<string[]>([]);
+  const copyStatus = ref<CopyStatus | null>(null);
   const nameError = ref<string | null>(null);
   const bannerError = ref<BannerError | null>(null);
   const liveAnnouncement = ref("");
@@ -187,6 +215,9 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
   let retryHandler: (() => Promise<void>) | null = null;
   let bannerSource: BannerSource = null;
   let graphRevision = 0;
+  let workspaceEpoch = 0;
+  let isCompactViewport = false;
+  let codePanelWasOpenBeforeSwap = true;
   let listRequestSeq = 0;
   let activeListRequests = 0;
   let idSeq = 2;
@@ -195,6 +226,7 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
   const blockCount = computed(() => graph.value.nodes.length);
   const canAddMore = computed(() => graph.value.nodes.length < MAX_NODES);
   const hasStartBlock = computed(() => graph.value.nodes.some((n) => n.kind === "start"));
+  const codePreview = computed<PreviewResult>(() => previewProgram(graph.value));
 
   function announce(message: string, priority: "polite" | "assertive" = "polite"): void {
     announcementPriority.value = priority;
@@ -218,9 +250,36 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
     bannerError.value = null;
   }
 
-  function markGraphMutated(): void {
+  function clearRunArtifacts(): void {
+    workspaceEpoch += 1;
+    runResult.value = null;
+    isRunOutdated.value = false;
+    highlightedBlockIds.value = [];
+    copyStatus.value = null;
+    isRunning.value = false;
+    if (bannerSource === "run") {
+      dismissBannerError();
+    }
+  }
+
+  function markGraphMutated(mutatedBlockId?: string): void {
     graphRevision += 1;
     graphDirty.value = true;
+    copyStatus.value = null;
+    if (runResult.value !== null || isRunning.value) {
+      isRunOutdated.value = true;
+    }
+    if (highlightedBlockIds.value.length > 0) {
+      if (mutatedBlockId) {
+        const next = highlightedBlockIds.value.filter((id) => id !== mutatedBlockId);
+        if (next.length !== highlightedBlockIds.value.length) {
+          highlightedBlockIds.value = next;
+        }
+      }
+      if (codePreview.value.status !== "invalid" && highlightedBlockIds.value.length > 0) {
+        highlightedBlockIds.value = [];
+      }
+    }
   }
 
   function nextNodeId(kind: NodeKind): string {
@@ -291,7 +350,7 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
       nodes: updatedNodes,
       edges: graph.value.edges,
     };
-    markGraphMutated();
+    markGraphMutated(nodeId);
   }
 
   function moveNode(nodeId: string, pos: Position): void {
@@ -362,7 +421,7 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
       selectedNodeId.value = neighbor ? neighbor.id : null;
     }
 
-    markGraphMutated();
+    markGraphMutated(nodeId);
     announce(`Deleted ${BLOCK_CATALOG[removed.kind].label} block.`);
   }
 
@@ -394,7 +453,10 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
       nodes: graph.value.nodes,
       edges: [...graph.value.edges, edge],
     };
-    markGraphMutated();
+    markGraphMutated(sourceId);
+    if (targetId !== sourceId && highlightedBlockIds.value.includes(targetId)) {
+      highlightedBlockIds.value = highlightedBlockIds.value.filter((id) => id !== targetId);
+    }
 
     const srcNode = graph.value.nodes.find((n) => n.id === sourceId);
     const tgtNode = graph.value.nodes.find((n) => n.id === targetId);
@@ -405,16 +467,21 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
   }
 
   function disconnectEdge(edgeId: string): void {
-    const before = graph.value.edges.length;
-    const remaining = graph.value.edges.filter((e) => e.id !== edgeId);
-    if (remaining.length === before) {
+    const targetEdge = graph.value.edges.find((e) => e.id === edgeId);
+    if (!targetEdge) {
       return;
     }
+    const remaining = graph.value.edges.filter((e) => e.id !== edgeId);
     graph.value = {
       nodes: graph.value.nodes,
       edges: remaining,
     };
-    markGraphMutated();
+    markGraphMutated(targetEdge.source);
+    if (highlightedBlockIds.value.includes(targetEdge.target)) {
+      highlightedBlockIds.value = highlightedBlockIds.value.filter(
+        (id) => id !== targetEdge.target,
+      );
+    }
     announce("Disconnected wire.");
   }
 
@@ -491,6 +558,7 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
     selectedNodeId.value = fresh.nodes[0]?.id ?? null;
     wiringSession.value = null;
     nameError.value = null;
+    clearRunArtifacts();
     dismissBannerError();
     announce("Started a new program with a starter Start block.");
   }
@@ -544,6 +612,7 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
       selectedNodeId.value = hydrated.nodes[0]?.id ?? null;
       wiringSession.value = null;
       nameError.value = null;
+      clearRunArtifacts();
       dismissBannerError();
       announce(`Loaded program "${loaded.name}".`);
     } catch (err) {
@@ -675,12 +744,21 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
   }
 
   async function openDrawer(): Promise<void> {
+    if (isCompactViewport && !isDrawerOpen.value) {
+      codePanelWasOpenBeforeSwap = isCodePanelOpen.value;
+      if (isCodePanelOpen.value) {
+        isCodePanelOpen.value = false;
+      }
+    }
     isDrawerOpen.value = true;
     await refreshSavedPrograms();
   }
 
   function closeDrawer(): void {
     isDrawerOpen.value = false;
+    if (isCompactViewport && codePanelWasOpenBeforeSwap) {
+      isCodePanelOpen.value = true;
+    }
   }
 
   async function toggleDrawer(): Promise<void> {
@@ -688,6 +766,159 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
       closeDrawer();
     } else {
       await openDrawer();
+    }
+  }
+
+  function openCodePanel(): void {
+    if (isCompactViewport && isDrawerOpen.value) {
+      isDrawerOpen.value = false;
+    }
+    isCodePanelOpen.value = true;
+    codePanelWasOpenBeforeSwap = true;
+  }
+
+  function closeCodePanel(): void {
+    isCodePanelOpen.value = false;
+    codePanelWasOpenBeforeSwap = false;
+  }
+
+  function toggleCodePanel(): void {
+    if (isCodePanelOpen.value) {
+      closeCodePanel();
+    } else {
+      openCodePanel();
+    }
+  }
+
+  function setCompactViewport(compact: boolean): void {
+    isCompactViewport = compact;
+    if (compact && isDrawerOpen.value && isCodePanelOpen.value) {
+      codePanelWasOpenBeforeSwap = true;
+      isCodePanelOpen.value = false;
+    }
+  }
+
+  function highlightBlock(blockId: string): void {
+    if (!graph.value.nodes.some((n) => n.id === blockId)) {
+      return;
+    }
+    selectedNodeId.value = blockId;
+    if (!highlightedBlockIds.value.includes(blockId)) {
+      highlightedBlockIds.value = [...highlightedBlockIds.value, blockId];
+    }
+    const node = graph.value.nodes.find((n) => n.id === blockId);
+    if (node) {
+      announce(`Highlighted ${formatNodeSummary(node)}.`);
+    }
+  }
+
+  function clearBlockHighlights(): void {
+    highlightedBlockIds.value = [];
+  }
+
+  function clearRunResults(): void {
+    runResult.value = null;
+    isRunOutdated.value = false;
+    highlightedBlockIds.value = [];
+    if (bannerSource === "run") {
+      dismissBannerError();
+    }
+    announce("Cleared run results.");
+  }
+
+  function reportCopyStatus(kind: "success" | "error", message: string): void {
+    copyStatus.value = { kind, message };
+    announce(message, kind === "error" ? "assertive" : "polite");
+  }
+
+  async function runProgram(): Promise<RunResult | null> {
+    if (!isCodePanelOpen.value) {
+      openCodePanel();
+    }
+    if (isRunning.value) {
+      return null;
+    }
+
+    const preview = codePreview.value;
+    if (preview.status === "invalid") {
+      const ids = Array.from(
+        new Set(preview.issues.map((i) => i.block_id).filter((id): id is string => Boolean(id))),
+      );
+      highlightedBlockIds.value = ids;
+      if (ids[0]) {
+        selectedNodeId.value = ids[0];
+      }
+      if (runResult.value !== null) {
+        isRunOutdated.value = true;
+      }
+      announce(
+        `Cannot run program: ${preview.issues.length} validation ${preview.issues.length === 1 ? "issue" : "issues"} to fix.`,
+        "assertive",
+      );
+      return null;
+    }
+
+    if (bannerSource === "run") {
+      dismissBannerError();
+    }
+    highlightedBlockIds.value = [];
+    isRunOutdated.value = false;
+
+    const submittedRevision = graphRevision;
+    const submittedEpoch = workspaceEpoch;
+    const payloadGraph = cloneGraph(graph.value);
+
+    isRunning.value = true;
+    announce("Running program…");
+
+    try {
+      const result = await client.runDraft(payloadGraph);
+      if (workspaceEpoch !== submittedEpoch) {
+        return null;
+      }
+      runResult.value = result;
+      if (graphRevision !== submittedRevision) {
+        isRunOutdated.value = true;
+      }
+      if (result.status === "succeeded") {
+        announce("Program run succeeded.");
+      } else {
+        const label =
+          result.status === "timeout"
+            ? "Program timed out."
+            : result.status === "resource_limit"
+              ? "Program reached the memory limit."
+              : "Program stopped with a runtime error.";
+        announce(result.error?.message ?? label, "assertive");
+      }
+      return result;
+    } catch (err) {
+      if (workspaceEpoch !== submittedEpoch) {
+        return null;
+      }
+      const ce = toSafeClientError(err);
+      if (ce.kind === "validation" && ce.details && ce.details.length > 0) {
+        const ids = Array.from(
+          new Set(ce.details.map((i) => i.block_id).filter((id): id is string => Boolean(id))),
+        );
+        highlightedBlockIds.value = ids;
+        if (ids[0]) {
+          selectedNodeId.value = ids[0];
+        }
+        if (runResult.value !== null) {
+          isRunOutdated.value = true;
+        }
+        setBanner(ce.message, "run");
+      } else {
+        setBanner(ce.message, "run", async () => {
+          await runProgram();
+        });
+      }
+      return null;
+    } finally {
+      if (workspaceEpoch === submittedEpoch) {
+        isRunning.value = false;
+      }
     }
   }
 
@@ -751,8 +982,15 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
     pan: computed(() => pan.value),
     savedPrograms: computed(() => savedPrograms.value),
     isDrawerOpen: computed(() => isDrawerOpen.value),
+    isCodePanelOpen: computed(() => isCodePanelOpen.value),
     isLoadingList: computed(() => isLoadingList.value),
     isBusy: computed(() => isBusy.value),
+    isRunning: computed(() => isRunning.value),
+    codePreview,
+    runResult: computed(() => runResult.value),
+    isRunOutdated: computed(() => isRunOutdated.value),
+    highlightedBlockIds: computed(() => highlightedBlockIds.value),
+    copyStatus: computed(() => copyStatus.value),
     nameError: computed(() => nameError.value),
     bannerError: computed(() => bannerError.value),
     liveAnnouncement: computed(() => liveAnnouncement.value),
@@ -785,6 +1023,15 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
     toggleDrawer,
     openDrawer,
     closeDrawer,
+    openCodePanel,
+    closeCodePanel,
+    toggleCodePanel,
+    setCompactViewport,
+    runProgram,
+    clearRunResults,
+    highlightBlock,
+    clearBlockHighlights,
+    reportCopyStatus,
     refreshSavedPrograms,
     zoomIn,
     zoomOut,
