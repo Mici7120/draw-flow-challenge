@@ -15,6 +15,7 @@ function makeClient(): ProgramApiClient {
     getProgram: vi.fn(),
     createProgram: vi.fn(),
     updateProgram: vi.fn(),
+    runDraft: vi.fn(),
   };
 }
 

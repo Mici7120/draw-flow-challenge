@@ -15,6 +15,7 @@ function createTestClient(initial: Program[] = []): {
     getProgram: ReturnType<typeof vi.fn>;
     createProgram: ReturnType<typeof vi.fn>;
     updateProgram: ReturnType<typeof vi.fn>;
+    runDraft: ReturnType<typeof vi.fn>;
   };
 } {
   const store = new Map<string, Program>(initial.map((p) => [p.id, structuredClone(p)]));
@@ -65,10 +66,18 @@ function createTestClient(initial: Program[] = []): {
     return structuredClone(updated);
   });
 
+  const runDraft = vi.fn(async () => ({
+    status: "succeeded" as const,
+    python_code: "",
+    output: "",
+    output_truncated: false,
+    variables: {},
+  }));
+
   return {
-    client: { listPrograms, getProgram, createProgram, updateProgram },
+    client: { listPrograms, getProgram, createProgram, updateProgram, runDraft },
     store,
-    spies: { listPrograms, getProgram, createProgram, updateProgram },
+    spies: { listPrograms, getProgram, createProgram, updateProgram, runDraft },
   };
 }
 
