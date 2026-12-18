@@ -16,6 +16,9 @@ describe("pythonPreview (T001)", () => {
     expect(formatPythonNumber(2.5)).toBe("2.5");
     expect(formatPythonNumber(-3.25)).toBe("-3.25");
     expect(formatPythonNumber(1000000000000)).toBe("1000000000000");
+    expect(formatPythonNumber(1e-7)).toBe("0.0000001");
+    expect(formatPythonNumber(-1.25e-7)).toBe("-0.000000125");
+    expect(formatPythonNumber(1e21)).toBe("1000000000000000000000");
   });
 
   it("validates Python identifiers matching Go backend reservedIdentifiers and dunder rule", () => {

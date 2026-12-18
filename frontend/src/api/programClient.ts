@@ -109,7 +109,12 @@ function assertValidProgramId(id: string): string {
   return id;
 }
 
-function fallbackMessageForStatus(status: number): {
+type ErrorOperation = "save" | "run";
+
+function fallbackMessageForStatus(
+  status: number,
+  operation: ErrorOperation = "save",
+): {
   kind: ClientErrorKind;
   code: string;
   message: string;
@@ -125,7 +130,10 @@ function fallbackMessageForStatus(status: number): {
     return {
       kind: "validation",
       code: status === 400 ? "invalid_request" : "validation_failed",
-      message: "The program could not be saved because some input is invalid.",
+      message:
+        operation === "run"
+          ? "The program could not be run because some input is invalid."
+          : "The program could not be saved because some input is invalid.",
     };
   }
   return {
@@ -135,8 +143,11 @@ function fallbackMessageForStatus(status: number): {
   };
 }
 
-async function parseErrorResponse(res: Response): Promise<ClientError> {
-  const fallback = fallbackMessageForStatus(res.status);
+async function parseErrorResponse(
+  res: Response,
+  operation: ErrorOperation = "save",
+): Promise<ClientError> {
+  const fallback = fallbackMessageForStatus(res.status, operation);
   const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
   if (contentType.includes("application/json")) {
     try {
@@ -176,7 +187,11 @@ export class HttpProgramClient implements ProgramApiClient {
     this.fetchImpl = fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
-  private async requestJsonObject<T extends object>(path: string, init: RequestInit): Promise<T> {
+  private async requestJsonObject<T extends object>(
+    path: string,
+    init: RequestInit,
+    operation: ErrorOperation = "save",
+  ): Promise<T> {
     let response: Response;
     try {
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
@@ -196,7 +211,7 @@ export class HttpProgramClient implements ProgramApiClient {
     }
 
     if (!response.ok) {
-      throw await parseErrorResponse(response);
+      throw await parseErrorResponse(response, operation);
     }
 
     let parsed: unknown;
@@ -254,10 +269,14 @@ export class HttpProgramClient implements ProgramApiClient {
   }
 
   async runDraft(graph: Graph): Promise<RunResult> {
-    const raw = await this.requestJsonObject<Record<string, unknown>>("/api/v1/programs/run", {
-      method: "POST",
-      body: JSON.stringify({ graph }),
-    });
+    const raw = await this.requestJsonObject<Record<string, unknown>>(
+      "/api/v1/programs/run",
+      {
+        method: "POST",
+        body: JSON.stringify({ graph }),
+      },
+      "run",
+    );
     return normalizeRunResult(raw);
   }
 }

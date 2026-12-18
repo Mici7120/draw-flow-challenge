@@ -297,7 +297,10 @@ describe("HttpProgramClient", () => {
           422,
         ),
       )
-      .mockResolvedValueOnce(jsonResponse({ status: "bogus_status" }, 200));
+      .mockResolvedValueOnce(jsonResponse({ status: "bogus_status" }, 200))
+      .mockResolvedValueOnce(
+        new Response("bad", { status: 422, headers: { "Content-Type": "text/plain" } }),
+      );
 
     const client = createHttpProgramClient("", fetchMock);
 
@@ -338,6 +341,11 @@ describe("HttpProgramClient", () => {
     await expect(client.runDraft(graph)).rejects.toMatchObject({
       kind: "server",
       code: "invalid_response",
+    });
+
+    await expect(client.runDraft(graph)).rejects.toMatchObject({
+      kind: "validation",
+      message: "The program could not be run because some input is invalid.",
     });
   });
 });

@@ -133,7 +133,11 @@ async function handleRun(): Promise<void> {
         {{ workspace.isRunning.value ? "Running…" : "Run" }}
       </button>
       <button type="button" :disabled="!canCopy" @click="handleCopy">Copy</button>
-      <button type="button" :disabled="!canClear" @click="workspace.clearRunResults()">
+      <button
+        type="button"
+        :disabled="!canClear || workspace.isRunning.value"
+        @click="workspace.clearRunResults()"
+      >
         Clear
       </button>
     </div>

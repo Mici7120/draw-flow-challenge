@@ -509,7 +509,9 @@ describe("useEditorWorkspace", () => {
     ws.deleteNode(floating.id);
     expect(ws.highlightedBlockIds.value).toEqual([]);
 
-    // Network error sets run banner with Retry preserving canvas edits
+    // Network error on an already-outdated result preserves BOTH canvas edits and Outdated badge (F1)
+    ws.updateNodeData(assign.id, { value: 12 });
+    expect(ws.isRunOutdated.value).toBe(true);
     spies.runDraft.mockRejectedValueOnce(
       new ClientError({
         kind: "network",
@@ -518,17 +520,19 @@ describe("useEditorWorkspace", () => {
       }),
     );
     expect(await ws.runProgram()).toBeNull();
+    expect(ws.isRunOutdated.value).toBe(true);
     expect(ws.bannerError.value?.canRetry).toBe(true);
     spies.runDraft.mockResolvedValueOnce({
       status: "succeeded",
-      python_code: "x = 9",
+      python_code: "x = 12",
       output: "",
       output_truncated: false,
-      variables: { x: 9 },
+      variables: { x: 12 },
     });
     await ws.retryBannerAction();
     expect(ws.bannerError.value).toBeNull();
-    expect(ws.runResult.value?.variables).toEqual({ x: 9 });
+    expect(ws.isRunOutdated.value).toBe(false);
+    expect(ws.runResult.value?.variables).toEqual({ x: 12 });
 
     // Clear resets result, outdated badge, and highlights
     ws.clearRunResults();

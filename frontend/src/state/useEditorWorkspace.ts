@@ -858,6 +858,7 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
       return null;
     }
 
+    const wasOutdated = isRunOutdated.value;
     if (bannerSource === "run") {
       dismissBannerError();
     }
@@ -896,6 +897,9 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
       if (workspaceEpoch !== submittedEpoch) {
         return null;
       }
+      if (runResult.value !== null && (wasOutdated || graphRevision !== submittedRevision)) {
+        isRunOutdated.value = true;
+      }
       const ce = toSafeClientError(err);
       if (ce.kind === "validation" && ce.details && ce.details.length > 0) {
         const ids = Array.from(
@@ -904,9 +908,6 @@ export function useEditorWorkspace(client: ProgramApiClient): EditorWorkspace {
         highlightedBlockIds.value = ids;
         if (ids[0]) {
           selectedNodeId.value = ids[0];
-        }
-        if (runResult.value !== null) {
-          isRunOutdated.value = true;
         }
         setBanner(ce.message, "run");
       } else {

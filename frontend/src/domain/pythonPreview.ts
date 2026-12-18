@@ -129,7 +129,24 @@ export function formatPythonNumber(value: number): string {
   if (Math.trunc(value) === value && Math.abs(value) < 1e15) {
     return String(Math.trunc(value));
   }
-  return String(value);
+  const str = String(value);
+  const expMatch = /^(-?)(\d+)(?:\.(\d+))?[eE]([+-]?\d+)$/.exec(str);
+  if (!expMatch) {
+    return str;
+  }
+  const sign = expMatch[1] ?? "";
+  const intPart = expMatch[2] ?? "";
+  const fracPart = expMatch[3] ?? "";
+  const exponent = Number.parseInt(expMatch[4] ?? "0", 10);
+  const digits = intPart + fracPart;
+  const decimalPos = intPart.length + exponent;
+  if (decimalPos <= 0) {
+    return `${sign}0.${"0".repeat(-decimalPos)}${digits}`;
+  }
+  if (decimalPos >= digits.length) {
+    return `${sign}${digits}${"0".repeat(decimalPos - digits.length)}`;
+  }
+  return `${sign}${digits.slice(0, decimalPos)}.${digits.slice(decimalPos)}`;
 }
 
 export function isValidPythonIdentifier(name: string): boolean {
