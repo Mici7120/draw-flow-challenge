@@ -32,6 +32,7 @@
 |------|------|---------|
 | Program model, persistence & sandboxed execution | `02-DOCS/wiki/sdd/plans/program-model-and-execution.md` | Technical architecture, contracts, testing strategy, and task breakdown for Sub-spec 1 |
 | Visual node editor | `02-DOCS/wiki/sdd/plans/visual-node-editor.md` | Technical architecture, DrawFlow adapter seam, contracts, WCAG 2.2 AA strategy, and task breakdown for Sub-spec 2 |
+| Live code view & run UI | `02-DOCS/wiki/sdd/plans/live-code-view-and-run-ui.md` | Technical architecture, Python preview parity mirror, run-result contracts, WCAG 2.2 AA tokens, and task breakdown for Sub-spec 3 |
 
 ### Analysis (`sdd/analysis/`)
 
@@ -39,6 +40,7 @@
 |--------|------|---------|
 | Program model, persistence & sandboxed execution | `02-DOCS/wiki/sdd/analysis/program-model-and-execution.md` | Pre-implementation consistency gate report (`GATE: PASS`) |
 | Visual node editor | `02-DOCS/wiki/sdd/analysis/visual-node-editor.md` | Pre-implementation consistency gate report (`GATE: PASS` after reconciling F-1..F-7) |
+| Live code view & run UI | `02-DOCS/wiki/sdd/analysis/live-code-view-and-run-ui.md` | Pre-implementation consistency gate report (`GATE: PASS`) |
 
 ### Progress (`sdd/progress/`)
 
@@ -46,6 +48,7 @@
 |--------|------|---------|
 | Program model, persistence & sandboxed execution | `02-DOCS/wiki/sdd/progress/program-model-and-execution.md` | Append-only per-task TDD/review ledger and decision queue for Sub-spec 1 |
 | Visual node editor | `02-DOCS/wiki/sdd/progress/visual-node-editor.md` | Append-only per-task TDD/review ledger and decision queue for Sub-spec 2 |
+| Live code view & run UI | `02-DOCS/wiki/sdd/progress/live-code-view-and-run-ui.md` | Append-only per-task TDD/review ledger and decision queue for Sub-spec 3 |
 
 ### Verifications (`sdd/verifications/`)
 

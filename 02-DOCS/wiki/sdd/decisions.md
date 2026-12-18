@@ -128,4 +128,16 @@
 - **why:** Preserves continuous cause-and-effect feedback between visual blocks and real Python 3.12, avoids overwriting saved programs while experimenting, guides learners directly to broken blocks, and completes the challenge requirements cleanly without scope creep.
 - **supersedes:** none
 
+---
+
+## D-0011 — Sub-spec 3 architecture seam (client-side read-only Python mirror locked by parity tests + zero backend changes)
+- **date:** 2026-12-18
+- **context:** Planning `02-DOCS/wiki/sdd/plans/live-code-view-and-run-ui.md` required deciding how live Python 3.12 preview stays synchronized with Sub-spec 1 (`backend/internal/program/validate.go`, `backend/internal/codegen/python.go`) while meeting the `≤ 150 ms` performance budget and honoring Constitution Principle 3.
+- **options considered:**
+  1. Pure TypeScript read-only mirror (`frontend/src/domain/pythonPreview.ts`) with automated verbatim parity tests against Go `codegen.Generate`, consuming existing `POST /api/v1/programs/run` with `backend/` untouched.
+  2. Add a new preview-only backend endpoint (`POST /api/v1/programs/preview`) called with debounce on every canvas edit.
+- **decision:** Option 1 — pure TypeScript read-only mirror locked by verbatim parity tests + existing `POST /api/v1/programs/run` endpoint (`backend/` untouched).
+- **why:** Guarantees instantaneous `≤ 150 ms` offline-safe live preview, keeps authoritative validation/compilation/execution strictly server-side in Go + Python sandbox (Constitution Principle 3), eliminates silent drift through live Go parity verification, and keeps Sub-spec 3 tightly scoped under `frontend/`.
+- **supersedes:** none
+
 
