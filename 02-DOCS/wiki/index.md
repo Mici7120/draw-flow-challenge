@@ -24,6 +24,7 @@
 |------|------|---------|
 | Program model, persistence & sandboxed execution | `02-DOCS/wiki/sdd/specs/program-model-and-execution.md` | Sub-spec 1 of 3 — visual program contract, Python translation, persistence, and sandboxed execution |
 | Visual node editor | `02-DOCS/wiki/sdd/specs/visual-node-editor.md` | Sub-spec 2 of 3 — interactive visual block editor, full mouse/keyboard operability, live wiring guardrails, and save/load workspace |
+| Live code view & run UI | `02-DOCS/wiki/sdd/specs/live-code-view-and-run-ui.md` | Sub-spec 3 of 3 — live read-only Python 3.12 preview, block-linked validation feedback, draft run UI, output, variables, and error handling |
 
 ### Plans (`sdd/plans/`)
 

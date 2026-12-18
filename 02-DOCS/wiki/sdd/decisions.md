@@ -115,4 +115,17 @@
 - **why:** Respects `02-DOCS/wiki/sdd/config.yaml`'s `ask-on-risk` delivery strategy above the 400-line / 12-file review budget and gives the human owner final sign-off on the greenfield Vue 3 + DrawFlow frontend before starting Sub-spec 3.
 - **supersedes:** none
 
+---
+
+## D-0010 — Sub-spec 3 (`live-code-view-and-run-ui`) contract approach and interaction boundaries
+- **date:** 2026-12-18
+- **context:** After merging PR #7 (`visual-node-editor`, `4b63fea`), Sub-spec 3 completes README Part 2 by adding live Python 3.12 visualization, execution, output/variables display, and block-linked validation feedback on top of Sub-specs 1 and 2.
+- **options considered:**
+  1. Approach 1 — Integrated right-side **Code & Run** panel starting open on desktop (swapping cleanly with Saved Programs on narrow viewports), live read-only syntax-highlighted Python guaranteed to match Sub-spec 1 verbatim (`≤ 150 ms`), plain-language block-linked validation checklist on incomplete drafts (click-to-focus/highlight), Copy code with fallback, draft-only `Run` without auto-saving, Outdated badge on post-run edits, and full WCAG 2.2 AA keyboard parity.
+  2. Approach 2 — On-demand preview only (`Check Code` / `Run`).
+  3. Approach 3 — Full-width tab switch between Canvas and Code & Run.
+- **decision:** Option 1 — Approach 1 (integrated right-side Live Code & Run panel with instant parity preview and draft-only execution), keeping Stage 2 gated pending `clarify` and explicit user approval of the spec.
+- **why:** Preserves continuous cause-and-effect feedback between visual blocks and real Python 3.12, avoids overwriting saved programs while experimenting, guides learners directly to broken blocks, and completes the challenge requirements cleanly without scope creep.
+- **supersedes:** none
+
 
