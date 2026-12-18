@@ -58,6 +58,8 @@
 | Program model, persistence & sandboxed execution (2026-11-28 r2) | `02-DOCS/wiki/sdd/verifications/program-model-and-execution-2026-11-28-r2.md` | Post-closing-review fresh verification receipt (`PASS` at `335451c`) |
 | Visual node editor (2026-12-17) | `02-DOCS/wiki/sdd/verifications/visual-node-editor-2026-12-17.md` | Closing verification record (`PASS`, 94.98% domain coverage, 0 axe violations, live Sub-spec 1 round-trip & run) |
 | Visual node editor (2026-12-17 r2) | `02-DOCS/wiki/sdd/verifications/visual-node-editor-2026-12-17-r2.md` | Post-closing-review fresh verification receipt (`PASS` at `d9e0b9f`, 46/46 tests, F-1/F-2 proven) |
+| Live code view & run UI (2026-12-18) | `02-DOCS/wiki/sdd/verifications/live-code-view-and-run-ui-2026-12-18.md` | Closing verification record (`PASS`, 93.70% domain coverage, 0 axe violations, live Go parity 5/5 verbatim) |
+| Live code view & run UI (2026-12-18 r2) | `02-DOCS/wiki/sdd/verifications/live-code-view-and-run-ui-2026-12-18-r2.md` | Post-closing-review fresh verification receipt (`PASS` at `260d37c`, 63/63 tests, F1–F4 proven) |
 
 ### Reviews & Archive (`sdd/reviews/`, `sdd/archive/`)
 
@@ -67,3 +69,5 @@
 | Archive final report — Sub-spec 1 | `02-DOCS/wiki/sdd/archive/program-model-and-execution/final-report.md` | Ship summary, artifact links, and PR landing decision |
 | Closing review — Sub-spec 2 | `02-DOCS/wiki/sdd/reviews/visual-node-editor.md` | Whole-branch closing review (`APPROVE` after F-1/F-2 DrawFlow runtime fixes) |
 | Archive final report — Sub-spec 2 | `02-DOCS/wiki/sdd/archive/visual-node-editor/final-report.md` | Ship summary, artifact links, and PR landing decision (`D-0009`) |
+| Closing review — Sub-spec 3 | `02-DOCS/wiki/sdd/reviews/live-code-view-and-run-ui.md` | Whole-branch closing review (`APPROVE` after F1–F4 fixes) |
+| Archive final report — Sub-spec 3 | `02-DOCS/wiki/sdd/archive/live-code-view-and-run-ui/final-report.md` | Ship summary, artifact links, and PR landing decision (`D-0012`) |

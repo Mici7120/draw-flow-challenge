@@ -1,0 +1,10 @@
+slug: live-code-view-and-run-ui
+state: pr-open-awaiting-human-review
+branch: feat/live-code-view-and-run-ui
+base: main (4b63fea)
+risk_tier: 1
+always_human_paths: []
+budget_exceeded: true
+verification_record: 02-DOCS/wiki/sdd/verifications/live-code-view-and-run-ui-2026-12-18-r2.md
+closing_review: 02-DOCS/wiki/sdd/reviews/live-code-view-and-run-ui.md
+date: 2026-12-18

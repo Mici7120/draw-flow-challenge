@@ -140,4 +140,16 @@
 - **why:** Guarantees instantaneous `≤ 150 ms` offline-safe live preview, keeps authoritative validation/compilation/execution strictly server-side in Go + Python sandbox (Constitution Principle 3), eliminates silent drift through live Go parity verification, and keeps Sub-spec 3 tightly scoped under `frontend/`.
 - **supersedes:** none
 
+---
+
+## D-0012 — Land Sub-spec 3 via PR awaiting human review (no self-merge)
+- **date:** 2026-12-18
+- **context:** `feat/live-code-view-and-run-ui` passed closing verification (`r2`, commit `260d37c`, 12 test files / 63 tests, `src/domain/` 93.62% lines / 100% funcs, 0 `axe-core` violations, live Sub-spec 1 Go backend parity 5/5 verbatim + `["a","float-1"]` validation `block_id` parity, `backend/` untouched) and Round 2 whole-branch closing review (`APPROVE`, 0 findings after fixing `F1–F4`). `rsc risk --base origin/main` reports Tier 1 with zero `REVIEW.md` always-human paths, but the branch exceeds the 400-line / 12-file PR review budget.
+- **options considered:**
+  1. Open Pull Request against `main` and leave it open for human review without self-merging.
+  2. Self-merge the PR automatically under autopilot because `rsc risk` is Tier 1.
+- **decision:** Option 1 — open PR on `feat/live-code-view-and-run-ui` against `main` and leave open for human review.
+- **why:** Respects `02-DOCS/wiki/sdd/config.yaml`'s `ask-on-risk` delivery strategy above the 400-line / 12-file review budget and gives the human owner final sign-off on Sub-spec 3 (completing all 3 challenge sub-specs).
+- **supersedes:** none
+
 
