@@ -11,6 +11,7 @@ function createInMemoryClient(initial: Program[] = []): {
     getProgram: ReturnType<typeof vi.fn>;
     createProgram: ReturnType<typeof vi.fn>;
     updateProgram: ReturnType<typeof vi.fn>;
+    runDraft: ReturnType<typeof vi.fn>;
   };
 } {
   const store = new Map<string, Program>();
@@ -72,10 +73,18 @@ function createInMemoryClient(initial: Program[] = []): {
     return structuredClone(updated);
   });
 
+  const runDraft = vi.fn(async () => ({
+    status: "succeeded" as const,
+    python_code: "",
+    output: "",
+    output_truncated: false,
+    variables: {},
+  }));
+
   return {
-    client: { listPrograms, getProgram, createProgram, updateProgram },
+    client: { listPrograms, getProgram, createProgram, updateProgram, runDraft },
     store,
-    spies: { listPrograms, getProgram, createProgram, updateProgram },
+    spies: { listPrograms, getProgram, createProgram, updateProgram, runDraft },
   };
 }
 
@@ -417,5 +426,138 @@ describe("useEditorWorkspace", () => {
     expect(await savePromise).toBe(true);
     expect(ws.isDirty.value).toBe(true);
     expect(ws.programName.value).toBe("Saved V2 Draft");
+  });
+
+  it("manages Code & Run panel, <1280px swap/restore, runProgram snapshot/Outdated/epoch guards, highlights, and Retry (T003, AC-1, AC-4, AC-5, AC-9, AC-10)", async () => {
+    const { client, spies } = createInMemoryClient();
+    const ws = useEditorWorkspace(client);
+
+    // Default open on desktop
+    expect(ws.isCodePanelOpen.value).toBe(true);
+    expect(ws.isDrawerOpen.value).toBe(false);
+    expect(ws.codePreview.value.status).toBe("empty");
+
+    // Wide viewport (>= 1280px): both panels can stay open side by side
+    ws.setCompactViewport(false);
+    await ws.openDrawer();
+    expect(ws.isDrawerOpen.value).toBe(true);
+    expect(ws.isCodePanelOpen.value).toBe(true);
+    ws.closeDrawer();
+
+    // Compact viewport (< 1280px): Saved Programs swaps Code & Run and restores only if it was open
+    ws.setCompactViewport(true);
+    await ws.openDrawer();
+    expect(ws.isDrawerOpen.value).toBe(true);
+    expect(ws.isCodePanelOpen.value).toBe(false);
+    ws.closeDrawer();
+    expect(ws.isCodePanelOpen.value).toBe(true);
+
+    ws.closeCodePanel();
+    await ws.openDrawer();
+    expect(ws.isDrawerOpen.value).toBe(true);
+    expect(ws.isCodePanelOpen.value).toBe(false);
+    ws.closeDrawer();
+    expect(ws.isCodePanelOpen.value).toBe(false);
+
+    // Triggering Run while Code & Run is closed auto-opens it without altering isDirty
+    const startId = ws.graph.value.nodes[0]!.id;
+    const assign = ws.addBlock("assign")!;
+    ws.updateNodeData(assign.id, { name: "x", value: 5 });
+    expect(ws.connectPorts(startId, "next", assign.id, "in")).toBe(true);
+    expect(ws.isDirty.value).toBe(true);
+    expect(ws.codePreview.value).toEqual({ status: "valid", code: "x = 5", issues: [] });
+
+    let resolveRun!: (r: Awaited<ReturnType<ProgramApiClient["runDraft"]>>) => void;
+    spies.runDraft.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveRun = resolve;
+        }),
+    );
+
+    const runPromise = ws.runProgram();
+    expect(ws.isCodePanelOpen.value).toBe(true);
+    expect(ws.isRunning.value).toBe(true);
+    // Duplicate trigger ignored while running
+    expect(await ws.runProgram()).toBeNull();
+    expect(spies.runDraft).toHaveBeenCalledTimes(1);
+
+    // Edit canvas while Run is in flight -> returned result immediately marked Outdated
+    ws.updateNodeData(assign.id, { value: 9 });
+    resolveRun({
+      status: "succeeded",
+      python_code: "x = 5",
+      output: "",
+      output_truncated: false,
+      variables: { x: 5 },
+    });
+    const res = await runPromise;
+    expect(res?.variables).toEqual({ x: 5 });
+    expect(ws.isRunOutdated.value).toBe(true);
+    expect(ws.isDirty.value).toBe(true);
+
+    // Adding an invalid floating block and calling Run blocks execution & highlights it
+    const floating = ws.addBlock("output")!;
+    spies.runDraft.mockClear();
+    expect(await ws.runProgram()).toBeNull();
+    expect(spies.runDraft).not.toHaveBeenCalled();
+    expect(ws.highlightedBlockIds.value).toContain(floating.id);
+    expect(ws.selectedNodeId.value).toBe(floating.id);
+    expect(ws.isRunOutdated.value).toBe(true);
+
+    // Deleting the floating block auto-clears the highlight
+    ws.deleteNode(floating.id);
+    expect(ws.highlightedBlockIds.value).toEqual([]);
+
+    // Network error on an already-outdated result preserves BOTH canvas edits and Outdated badge (F1)
+    ws.updateNodeData(assign.id, { value: 12 });
+    expect(ws.isRunOutdated.value).toBe(true);
+    spies.runDraft.mockRejectedValueOnce(
+      new ClientError({
+        kind: "network",
+        code: "network_error",
+        message: "Unable to reach the program service.",
+      }),
+    );
+    expect(await ws.runProgram()).toBeNull();
+    expect(ws.isRunOutdated.value).toBe(true);
+    expect(ws.bannerError.value?.canRetry).toBe(true);
+    spies.runDraft.mockResolvedValueOnce({
+      status: "succeeded",
+      python_code: "x = 12",
+      output: "",
+      output_truncated: false,
+      variables: { x: 12 },
+    });
+    await ws.retryBannerAction();
+    expect(ws.bannerError.value).toBeNull();
+    expect(ws.isRunOutdated.value).toBe(false);
+    expect(ws.runResult.value?.variables).toEqual({ x: 12 });
+
+    // Clear resets result, outdated badge, and highlights
+    ws.clearRunResults();
+    expect(ws.runResult.value).toBeNull();
+    expect(ws.isRunOutdated.value).toBe(false);
+
+    // In-flight Run cancelled cleanly when switching programs via New
+    let resolveStale!: (r: Awaited<ReturnType<ProgramApiClient["runDraft"]>>) => void;
+    spies.runDraft.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStale = resolve;
+        }),
+    );
+    const stalePromise = ws.runProgram();
+    await ws.requestNewProgram();
+    await ws.confirmDiscard();
+    resolveStale({
+      status: "succeeded",
+      python_code: "x = 9",
+      output: "9",
+      output_truncated: false,
+      variables: { x: 9 },
+    });
+    expect(await stalePromise).toBeNull();
+    expect(ws.runResult.value).toBeNull();
   });
 });

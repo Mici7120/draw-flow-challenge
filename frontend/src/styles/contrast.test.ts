@@ -49,6 +49,15 @@ describe("WCAG 2.2 AA contrast tokens (AC-11)", () => {
       ["danger hover button text", "--color-text-on-accent", "--color-danger-hover"],
       ["danger banner text", "--color-danger", "--color-danger-bg"],
       ["unsaved warning badge text", "--color-warning-text", "--color-warning-bg"],
+      ["succeeded badge text", "--color-success-text", "--color-success-bg"],
+      ["code gutter line number", "--color-code-gutter", "--color-code-bg"],
+      ["syntax keyword on code bg", "--color-syntax-keyword", "--color-code-bg"],
+      ["syntax builtin on code bg", "--color-syntax-builtin", "--color-code-bg"],
+      ["syntax number on code bg", "--color-syntax-number", "--color-code-bg"],
+      ["syntax operator on code bg", "--color-syntax-operator", "--color-code-bg"],
+      ["syntax identifier on code bg", "--color-syntax-identifier", "--color-code-bg"],
+      ["syntax plain on code bg", "--color-syntax-plain", "--color-code-bg"],
+      ["block error badge text", "--color-danger", "--color-highlight-bg"],
     ];
 
     for (const [label, fgVar, bgVar] of textPairs) {
@@ -71,6 +80,9 @@ describe("WCAG 2.2 AA contrast tokens (AC-11)", () => {
       ["focus ring on canvas", "--color-focus-ring", "--color-canvas-bg"],
       ["flow port on canvas", "--color-flow-port", "--color-canvas-bg"],
       ["value port on canvas", "--color-value-port", "--color-canvas-bg"],
+      ["error highlight border on canvas", "--color-highlight-border", "--color-canvas-bg"],
+      ["error highlight border on surface", "--color-highlight-border", "--color-surface"],
+      ["succeeded border on surface", "--color-success-border", "--color-surface"],
     ];
 
     for (const [label, fgVar, bgVar] of uiPairs) {

@@ -16,6 +16,8 @@ const shortcuts: Array<{ keys: string; action: string }> = [
   { keys: "Shift + Arrow keys", action: "Nudge focused block by 48 px" },
   { keys: "C", action: "Open Connect & Disconnect Ports dialog for the focused block" },
   { keys: "Delete / Backspace", action: "Delete the focused block and its attached wires" },
+  { keys: "Ctrl/Cmd + Enter", action: "Run the current program draft (also works inside fields)" },
+  { keys: "Ctrl/Cmd + J", action: "Toggle the Code & Run panel" },
   { keys: "Ctrl/Cmd + S", action: "Save the current program" },
   { keys: "Ctrl/Cmd + O", action: "Toggle the Saved Programs drawer" },
   { keys: "?", action: "Open or close this keyboard shortcuts reference" },

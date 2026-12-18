@@ -115,4 +115,41 @@
 - **why:** Respects `02-DOCS/wiki/sdd/config.yaml`'s `ask-on-risk` delivery strategy above the 400-line / 12-file review budget and gives the human owner final sign-off on the greenfield Vue 3 + DrawFlow frontend before starting Sub-spec 3.
 - **supersedes:** none
 
+---
+
+## D-0010 — Sub-spec 3 (`live-code-view-and-run-ui`) contract approach and interaction boundaries
+- **date:** 2026-12-18
+- **context:** After merging PR #7 (`visual-node-editor`, `4b63fea`), Sub-spec 3 completes README Part 2 by adding live Python 3.12 visualization, execution, output/variables display, and block-linked validation feedback on top of Sub-specs 1 and 2.
+- **options considered:**
+  1. Approach 1 — Integrated right-side **Code & Run** panel starting open on desktop (swapping cleanly with Saved Programs on narrow viewports), live read-only syntax-highlighted Python guaranteed to match Sub-spec 1 verbatim (`≤ 150 ms`), plain-language block-linked validation checklist on incomplete drafts (click-to-focus/highlight), Copy code with fallback, draft-only `Run` without auto-saving, Outdated badge on post-run edits, and full WCAG 2.2 AA keyboard parity.
+  2. Approach 2 — On-demand preview only (`Check Code` / `Run`).
+  3. Approach 3 — Full-width tab switch between Canvas and Code & Run.
+- **decision:** Option 1 — Approach 1 (integrated right-side Live Code & Run panel with instant parity preview and draft-only execution), keeping Stage 2 gated pending `clarify` and explicit user approval of the spec.
+- **why:** Preserves continuous cause-and-effect feedback between visual blocks and real Python 3.12, avoids overwriting saved programs while experimenting, guides learners directly to broken blocks, and completes the challenge requirements cleanly without scope creep.
+- **supersedes:** none
+
+---
+
+## D-0011 — Sub-spec 3 architecture seam (client-side read-only Python mirror locked by parity tests + zero backend changes)
+- **date:** 2026-12-18
+- **context:** Planning `02-DOCS/wiki/sdd/plans/live-code-view-and-run-ui.md` required deciding how live Python 3.12 preview stays synchronized with Sub-spec 1 (`backend/internal/program/validate.go`, `backend/internal/codegen/python.go`) while meeting the `≤ 150 ms` performance budget and honoring Constitution Principle 3.
+- **options considered:**
+  1. Pure TypeScript read-only mirror (`frontend/src/domain/pythonPreview.ts`) with automated verbatim parity tests against Go `codegen.Generate`, consuming existing `POST /api/v1/programs/run` with `backend/` untouched.
+  2. Add a new preview-only backend endpoint (`POST /api/v1/programs/preview`) called with debounce on every canvas edit.
+- **decision:** Option 1 — pure TypeScript read-only mirror locked by verbatim parity tests + existing `POST /api/v1/programs/run` endpoint (`backend/` untouched).
+- **why:** Guarantees instantaneous `≤ 150 ms` offline-safe live preview, keeps authoritative validation/compilation/execution strictly server-side in Go + Python sandbox (Constitution Principle 3), eliminates silent drift through live Go parity verification, and keeps Sub-spec 3 tightly scoped under `frontend/`.
+- **supersedes:** none
+
+---
+
+## D-0012 — Land Sub-spec 3 via PR awaiting human review (no self-merge)
+- **date:** 2026-12-18
+- **context:** `feat/live-code-view-and-run-ui` passed closing verification (`r2`, commit `260d37c`, 12 test files / 63 tests, `src/domain/` 93.62% lines / 100% funcs, 0 `axe-core` violations, live Sub-spec 1 Go backend parity 5/5 verbatim + `["a","float-1"]` validation `block_id` parity, `backend/` untouched) and Round 2 whole-branch closing review (`APPROVE`, 0 findings after fixing `F1–F4`). `rsc risk --base origin/main` reports Tier 1 with zero `REVIEW.md` always-human paths, but the branch exceeds the 400-line / 12-file PR review budget.
+- **options considered:**
+  1. Open Pull Request against `main` and leave it open for human review without self-merging.
+  2. Self-merge the PR automatically under autopilot because `rsc risk` is Tier 1.
+- **decision:** Option 1 — open PR on `feat/live-code-view-and-run-ui` against `main` and leave open for human review.
+- **why:** Respects `02-DOCS/wiki/sdd/config.yaml`'s `ask-on-risk` delivery strategy above the 400-line / 12-file review budget and gives the human owner final sign-off on Sub-spec 3 (completing all 3 challenge sub-specs).
+- **supersedes:** none
+
 

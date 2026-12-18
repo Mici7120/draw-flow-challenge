@@ -24,11 +24,29 @@ export class ClientError extends Error {
   }
 }
 
+export type RunStatus = "succeeded" | "runtime_error" | "timeout" | "resource_limit";
+
+export interface RunErrorDetail {
+  code: string;
+  message: string;
+}
+
+export interface RunResult {
+  status: RunStatus;
+  python_code: string;
+  output: string;
+  output_truncated: boolean;
+  truncation_notice?: string;
+  variables: Record<string, number>;
+  error?: RunErrorDetail;
+}
+
 export interface ProgramApiClient {
   listPrograms(): Promise<ProgramSummary[]>;
   getProgram(id: string): Promise<Program>;
   createProgram(name: string, graph: Graph): Promise<Program>;
   updateProgram(id: string, name: string, graph: Graph): Promise<Program>;
+  runDraft(graph: Graph): Promise<RunResult>;
 }
 
 export type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -91,7 +109,12 @@ function assertValidProgramId(id: string): string {
   return id;
 }
 
-function fallbackMessageForStatus(status: number): {
+type ErrorOperation = "save" | "run";
+
+function fallbackMessageForStatus(
+  status: number,
+  operation: ErrorOperation = "save",
+): {
   kind: ClientErrorKind;
   code: string;
   message: string;
@@ -107,7 +130,10 @@ function fallbackMessageForStatus(status: number): {
     return {
       kind: "validation",
       code: status === 400 ? "invalid_request" : "validation_failed",
-      message: "The program could not be saved because some input is invalid.",
+      message:
+        operation === "run"
+          ? "The program could not be run because some input is invalid."
+          : "The program could not be saved because some input is invalid.",
     };
   }
   return {
@@ -117,8 +143,11 @@ function fallbackMessageForStatus(status: number): {
   };
 }
 
-async function parseErrorResponse(res: Response): Promise<ClientError> {
-  const fallback = fallbackMessageForStatus(res.status);
+async function parseErrorResponse(
+  res: Response,
+  operation: ErrorOperation = "save",
+): Promise<ClientError> {
+  const fallback = fallbackMessageForStatus(res.status, operation);
   const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
   if (contentType.includes("application/json")) {
     try {
@@ -158,7 +187,11 @@ export class HttpProgramClient implements ProgramApiClient {
     this.fetchImpl = fetchImpl ?? ((input, init) => fetch(input, init));
   }
 
-  private async requestJsonObject<T extends object>(path: string, init: RequestInit): Promise<T> {
+  private async requestJsonObject<T extends object>(
+    path: string,
+    init: RequestInit,
+    operation: ErrorOperation = "save",
+  ): Promise<T> {
     let response: Response;
     try {
       response = await this.fetchImpl(`${this.baseUrl}${path}`, {
@@ -178,7 +211,7 @@ export class HttpProgramClient implements ProgramApiClient {
     }
 
     if (!response.ok) {
-      throw await parseErrorResponse(response);
+      throw await parseErrorResponse(response, operation);
     }
 
     let parsed: unknown;
@@ -234,6 +267,86 @@ export class HttpProgramClient implements ProgramApiClient {
       body: JSON.stringify({ name, graph }),
     });
   }
+
+  async runDraft(graph: Graph): Promise<RunResult> {
+    const raw = await this.requestJsonObject<Record<string, unknown>>(
+      "/api/v1/programs/run",
+      {
+        method: "POST",
+        body: JSON.stringify({ graph }),
+      },
+      "run",
+    );
+    return normalizeRunResult(raw);
+  }
+}
+
+const VALID_RUN_STATUSES = new Set<string>([
+  "succeeded",
+  "runtime_error",
+  "timeout",
+  "resource_limit",
+]);
+
+function fallbackMessageForRunStatus(status: RunStatus): string {
+  switch (status) {
+    case "timeout":
+      return "Execution stopped because it took longer than the time limit.";
+    case "resource_limit":
+      return "Execution stopped because it exceeded the memory limit.";
+    case "runtime_error":
+      return "The program stopped with a runtime error.";
+    default:
+      return "Execution finished.";
+  }
+}
+
+function normalizeRunResult(raw: Record<string, unknown>): RunResult {
+  const rawStatus = raw.status;
+  if (typeof rawStatus !== "string" || !VALID_RUN_STATUSES.has(rawStatus)) {
+    throw new ClientError({
+      kind: "server",
+      code: "invalid_response",
+      message: "Received an unreadable execution result from the program service.",
+    });
+  }
+  const status = rawStatus as RunStatus;
+  const python_code = typeof raw.python_code === "string" ? raw.python_code : "";
+  const output = typeof raw.output === "string" ? raw.output : "";
+  const output_truncated = Boolean(raw.output_truncated);
+
+  const variables: Record<string, number> = {};
+  if (isRecord(raw.variables)) {
+    for (const [key, val] of Object.entries(raw.variables)) {
+      if (typeof val === "number" && Number.isFinite(val)) {
+        variables[key] = val;
+      }
+    }
+  }
+
+  const result: RunResult = {
+    status,
+    python_code,
+    output,
+    output_truncated,
+    variables,
+  };
+
+  if (typeof raw.truncation_notice === "string" && raw.truncation_notice.trim() !== "") {
+    result.truncation_notice = isSafeUserMessage(raw.truncation_notice)
+      ? raw.truncation_notice
+      : "Output was truncated because it exceeded the display limit.";
+  }
+
+  if (isRecord(raw.error)) {
+    const code =
+      typeof raw.error.code === "string" && raw.error.code.trim() !== "" ? raw.error.code : status;
+    const rawMsg = typeof raw.error.message === "string" ? raw.error.message : "";
+    const message = isSafeUserMessage(rawMsg) ? rawMsg : fallbackMessageForRunStatus(status);
+    result.error = { code, message };
+  }
+
+  return result;
 }
 
 export function createHttpProgramClient(baseUrl?: string, fetchImpl?: FetchLike): ProgramApiClient {

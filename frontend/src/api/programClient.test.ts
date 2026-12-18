@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createStarterGraph } from "../domain/programModel";
-import { ClientError, createHttpProgramClient } from "./programClient";
+import { createStarterGraph, type Graph } from "../domain/programModel";
+import { ClientError, createHttpProgramClient, type FetchLike } from "./programClient";
 
 function jsonResponse(body: unknown, status = 200, contentType = "application/json"): Response {
   return new Response(JSON.stringify(body), {
@@ -245,5 +245,107 @@ describe("HttpProgramClient", () => {
       expect(ce.kind).toBe("network");
       expect(ce.message).not.toContain("/etc/hosts");
     }
+  });
+
+  it("runs draft graphs via POST /api/v1/programs/run and sanitizes RunResult fields (T002, AC-5..AC-8, AC-10)", async () => {
+    const graph: Graph = {
+      nodes: [{ id: "s1", kind: "start", data: {} }],
+      edges: [],
+    };
+    const fetchMock = vi
+      .fn<FetchLike>()
+      .mockResolvedValueOnce(
+        jsonResponse({
+          status: "succeeded",
+          python_code: "x = 2 + 3\nprint(x)",
+          output: "5",
+          output_truncated: false,
+          variables: { x: 5 },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          status: "succeeded",
+          python_code: "print(1)",
+          output: "1\n1",
+          output_truncated: true,
+          truncation_notice: "Output truncated after 1,000 lines.",
+          variables: {},
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          status: "runtime_error",
+          python_code: "print(1)\nx = 1 / 0",
+          output: "1",
+          output_truncated: false,
+          variables: {},
+          error: {
+            code: "division_by_zero",
+            message: "Traceback at /home/antigravity/sandbox/harness.py:42",
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          {
+            error: {
+              code: "sandbox_policy_violation",
+              message: "program rejected by sandbox security policy",
+            },
+          },
+          422,
+        ),
+      )
+      .mockResolvedValueOnce(jsonResponse({ status: "bogus_status" }, 200))
+      .mockResolvedValueOnce(
+        new Response("bad", { status: 422, headers: { "Content-Type": "text/plain" } }),
+      );
+
+    const client = createHttpProgramClient("", fetchMock);
+
+    const ok = await client.runDraft(graph);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/programs/run",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ graph }),
+      }),
+    );
+    expect(ok).toEqual({
+      status: "succeeded",
+      python_code: "x = 2 + 3\nprint(x)",
+      output: "5",
+      output_truncated: false,
+      variables: { x: 5 },
+    });
+
+    const truncated = await client.runDraft(graph);
+    expect(truncated.output_truncated).toBe(true);
+    expect(truncated.truncation_notice).toBe("Output truncated after 1,000 lines.");
+
+    const runtimeErr = await client.runDraft(graph);
+    expect(runtimeErr.status).toBe("runtime_error");
+    expect(runtimeErr.python_code).toBe("print(1)\nx = 1 / 0");
+    expect(runtimeErr.output).toBe("1");
+    expect(runtimeErr.error?.message).not.toContain("/home/antigravity");
+    expect(runtimeErr.error?.message).not.toContain("Traceback");
+
+    await expect(client.runDraft(graph)).rejects.toMatchObject({
+      kind: "validation",
+      code: "sandbox_policy_violation",
+      status: 422,
+    });
+
+    await expect(client.runDraft(graph)).rejects.toMatchObject({
+      kind: "server",
+      code: "invalid_response",
+    });
+
+    await expect(client.runDraft(graph)).rejects.toMatchObject({
+      kind: "validation",
+      message: "The program could not be run because some input is invalid.",
+    });
   });
 });

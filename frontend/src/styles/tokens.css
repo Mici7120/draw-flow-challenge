@@ -22,7 +22,22 @@
   --color-danger-bg: #fef2f2;
   --color-warning-text: #92400e;
   --color-warning-bg: #fef3c7;
+  --color-success-text: #065f46;
+  --color-success-bg: #ecfdf5;
+  --color-success-border: #047857;
   --color-focus-ring: #1d4ed8;
+  --color-highlight-border: #b91c1c;
+  --color-highlight-bg: #fef2f2;
+
+  /* Python syntax highlighting tokens (all >= 4.5:1 on --color-code-bg #f8fafc) */
+  --color-code-bg: #f8fafc;
+  --color-code-gutter: #475569;
+  --color-syntax-keyword: #1d4ed8;
+  --color-syntax-builtin: #6d28d9;
+  --color-syntax-number: #047857;
+  --color-syntax-operator: #9a3412;
+  --color-syntax-identifier: #0f172a;
+  --color-syntax-plain: #334155;
 
   /* Geometry & WCAG 2.2 target sizing (>= 28px exceeds 24px AA floor) */
   --target-min-size: 32px;

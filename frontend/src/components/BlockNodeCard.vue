@@ -20,7 +20,14 @@ const props = defineProps<{
 
 const spec = computed(() => BLOCK_CATALOG[props.node.kind]);
 const isSelected = computed(() => props.workspace.selectedNodeId.value === props.node.id);
-const accessibleLabel = computed(() => `${spec.value.label} block (${props.node.id})`);
+const isHighlighted = computed(() =>
+  props.workspace.highlightedBlockIds.value.includes(props.node.id),
+);
+const accessibleLabel = computed(() =>
+  isHighlighted.value
+    ? `${spec.value.label} block (${props.node.id}), has validation issue`
+    : `${spec.value.label} block (${props.node.id})`,
+);
 
 function formatNumberValue(val: number | undefined): string {
   return val === undefined ? "" : String(val);
@@ -134,7 +141,10 @@ function onCardKeydown(event: KeyboardEvent): void {
 <template>
   <div
     class="block-card"
-    :class="{ 'block-card--selected': isSelected }"
+    :class="{
+      'block-card--selected': isSelected,
+      'block-card--highlighted': isHighlighted,
+    }"
     role="group"
     tabindex="0"
     :aria-label="accessibleLabel"
@@ -156,6 +166,9 @@ function onCardKeydown(event: KeyboardEvent): void {
           {{ spec.category === "value" ? "●" : "◆" }}
         </span>
         <strong>{{ spec.label }}</strong>
+        <span v-if="isHighlighted" class="issue-badge">
+          <span aria-hidden="true">⚠</span> Issue
+        </span>
       </span>
       <div class="block-actions" @mousedown.stop @pointerdown.stop>
         <button
@@ -433,6 +446,24 @@ function onCardKeydown(event: KeyboardEvent): void {
 .block-card--selected {
   border-color: var(--color-accent);
   box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.2);
+}
+
+.block-card--highlighted {
+  border: 3px dashed var(--color-highlight-border);
+  background: var(--color-highlight-bg);
+}
+
+.issue-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--color-danger);
+  background: var(--color-highlight-bg);
+  border: 1px solid var(--color-danger);
 }
 
 .block-header {
