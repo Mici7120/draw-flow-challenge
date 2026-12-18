@@ -3,12 +3,18 @@ project:
   root: .
   stacks:
     - go
+    - typescript
+    - vue
   package_managers:
     - go
-  monorepo: false
+    - pnpm
+  monorepo: true
   signals:
     - backend/go.mod:go1.24.3
     - backend/scripts/verify.sh
+    - frontend/package.json:vue3-ts-vite-drawflow
+    - frontend/pnpm-lock.yaml
+    - frontend/scripts/verify.sh
     - docker-compose.yml:dgraph
     - constitution-ratified:v1.0.0
 sdd:
@@ -24,11 +30,14 @@ testing:
   strict_tdd: true
   runners:
     - go-test
+    - vitest
   commands:
     apply:
       - cd backend && go test -race -cover ./...
+      - cd frontend && pnpm test
     verify:
       - cd backend && ./scripts/verify.sh
+      - cd frontend && ./scripts/verify.sh
 phase_rules:
   proposal: optional-on-ambiguity
   specify: requires intent or proposal

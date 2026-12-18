@@ -77,3 +77,42 @@
 - **decision:** Option 1 — open PR and leave open for human review.
 - **why:** Respects `REVIEW.md`'s always-human paths for sandbox/Dgraph/harness changes, respects `config.yaml`'s `ask-on-risk` delivery strategy above the 400-line budget, and gives the human owner final sign-off on the greenfield backend architecture.
 - **supersedes:** none
+
+---
+
+## D-0007 — Sub-spec 2 (`visual-node-editor`) contract approach and interaction boundaries
+- **date:** 2026-12-17
+- **context:** Sub-spec 2 defines the interactive visual node editor and program save/load workspace on top of Sub-spec 1's canonical program contract while keeping Sub-spec 3 (Live Code View & Run UI) cleanly decoupled.
+- **options considered:**
+  1. Approach 1 — Unified direct-manipulation canvas with inline block editing, 100% mouse-free keyboard authoring + keyboard port-wiring mode, collapsible Saved Programs drawer, starter `Start` block + unsaved-changes confirmation, `Save` + `Save As New`, live port/100-block guardrails, and Undo/Redo + Copy/Paste deferred out of v1.
+  2. Approach 2 — Minimal read-only canvas blocks with a dedicated side Inspector panel for editing fields and connections.
+  3. Approach 3 — Mouse-first visual canvas paired with a separate keyboard-only outline editor mode.
+- **decision:** Option 1 — Approach 1 (direct-manipulation canvas with inline editing, unified mouse+keyboard parity, and collapsible Saved Programs drawer), keeping Stage 2 gated and running Stages 3–5 in autopilot after spec approval and `clarify`.
+- **why:** Preserves direct manipulation for learners without eye-jumping, avoids dual-model divergence between mouse and keyboard users, leaves clean horizontal space for Sub-spec 3's Live Python & Output panel, and aligns live guardrails with Sub-spec 1's permissive draft save contract.
+- **supersedes:** none
+
+---
+
+## D-0008 — Sub-spec 2 frontend architecture seam (canonical Graph single source of truth + DrawFlow adapter + Vite API proxy)
+- **date:** 2026-12-17
+- **context:** Planning `02-DOCS/wiki/sdd/plans/visual-node-editor.md` required deciding whether DrawFlow's internal DOM/numeric-ID graph or Sub-spec 1's canonical `Graph` is the frontend's source of truth, and how local development connects `frontend/` to `backend/` without unnecessary cross-workspace churn.
+- **options considered:**
+  1. Canonical `Graph` inside `useEditorWorkspace` as single source of truth, paired with a pure TypeScript `src/domain/` layer (`programModel`, `guardrails`, `drawflowCodec`), a thin `DrawflowAdapter` wrapping `jerosoler/Drawflow`, and Vite `/api` proxy (`http://localhost:8080`) keeping `backend/` untouched in Sub-spec 2.
+  2. Treat DrawFlow's `export()` JSON directly as the workspace state and convert on Save, adding CORS middleware to `backend/`.
+- **decision:** Option 1 — canonical `Graph` single source of truth + pure `src/domain/` codec & guardrails + `DrawflowAdapter` + Vite `/api` dev proxy.
+- **why:** Guarantees lossless round-trips with Sub-spec 1, enforces identical live guardrails across both mouse and 100% keyboard port-wiring flows, makes `>= 80%` unit coverage on graph conversion fast and deterministic, prepares a clean reactive `graph` seam for Sub-spec 3's live Python preview, and keeps `backend/` untouched during Sub-spec 2.
+- **supersedes:** none
+
+---
+
+## D-0009 — Land Sub-spec 2 via PR awaiting human review (no self-merge) & Vite proxy default `:8081`
+- **date:** 2026-12-17
+- **context:** `feat/visual-node-editor` passed closing verification (`r2`, commit `d9e0b9f`, 10 files / 46 tests, 94.98% domain line coverage, 0 `axe-core` violations, live Sub-spec 1 save/reload/run round-trip green, `backend/` untouched) and Round 2 whole-branch closing review (`APPROVE`, 0 findings). During Stage 5 pre-closing verification, Vite's default `/api` proxy target was also aligned from `:8080` to `:8081` to match `backend/cmd/server/main.go`. `rsc risk --base origin/main` classifies the branch as Tier 1 with zero `REVIEW.md` always-human paths, but the greenfield `frontend/` workspace exceeds the 400-line / 12-file PR review budget.
+- **options considered:**
+  1. Open Pull Request against `main` and leave it open for human review without self-merging.
+  2. Self-merge the PR automatically under autopilot because `rsc risk` is Tier 1.
+- **decision:** Option 1 — open PR on `feat/visual-node-editor` against `main` and leave open for human review.
+- **why:** Respects `02-DOCS/wiki/sdd/config.yaml`'s `ask-on-risk` delivery strategy above the 400-line / 12-file review budget and gives the human owner final sign-off on the greenfield Vue 3 + DrawFlow frontend before starting Sub-spec 3.
+- **supersedes:** none
+
+

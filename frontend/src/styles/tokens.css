@@ -1,0 +1,37 @@
+:root {
+  /* Core surfaces */
+  --color-canvas-bg: #f8fafc;
+  --color-canvas-grid: #cbd5e1;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f1f5f9;
+  --color-border: #475569;
+  --color-border-muted: #64748b;
+
+  /* Typography */
+  --color-text-primary: #0f172a;
+  --color-text-secondary: #334155;
+  --color-text-on-accent: #ffffff;
+
+  /* Semantic accents (all >= 4.5:1 with --color-text-on-accent or paired light bg) */
+  --color-accent: #1d4ed8;
+  --color-accent-hover: #1e40af;
+  --color-flow-port: #1d4ed8;
+  --color-value-port: #047857;
+  --color-danger: #b91c1c;
+  --color-danger-hover: #991b1c;
+  --color-danger-bg: #fef2f2;
+  --color-warning-text: #92400e;
+  --color-warning-bg: #fef3c7;
+  --color-focus-ring: #1d4ed8;
+
+  /* Geometry & WCAG 2.2 target sizing (>= 28px exceeds 24px AA floor) */
+  --target-min-size: 32px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+}
