@@ -24,6 +24,8 @@ slug: visual-node-editor
 | T005 | `ee0d575` | `89b753b` | 1 | red→green (5→0 fail) | 2 (`APPROVE`) | done | `useEditorWorkspace` + race/dirty/404/retry/hydration guards, 31/31 tests pass |
 | T006 | `89b753b` | `fc643b3` | 1 | red→green (3→0 fail) | 3 (`APPROVE`) | done | WCAG 2.2 AA tokens + contrast test, 7 workspace chrome & modal components, persistent ARIA live regions & focus traps |
 | T007 | `fc643b3` | `9662456` | 1 | red→green (4→0 fail) | 2 (`APPROVE`) | done | `DrawflowAdapter` + `BlockNodeCard` + `DrawflowCanvas`, live rollback, pan/zoom/key isolation, numeric drafts, 0 axe violations |
+| T008 | `9662456` | `85be154` | 1 | red→green (3→0 fail) | 2 (`APPROVE`) | done | `App.vue` + `main.ts` + `App.test.ts`, 100% keyboard-only journey, modal chord guards, `beforeunload`, 0 axe violations |
+| T009 | `85be154` | `d9e0b9f` | 1 | pass (46/46 + live E2E) | 2 (`APPROVE`) | done | Proxy `:8081` fix (`6ec411e`), live Sub-spec 1 round-trip & `/run` PASS, closing review F-1/F-2 fixed (`d9e0b9f`), 94.98% domain coverage |
 
 ## Decision queue
 

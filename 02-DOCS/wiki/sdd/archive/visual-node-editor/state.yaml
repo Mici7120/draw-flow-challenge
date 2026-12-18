@@ -1,0 +1,10 @@
+slug: visual-node-editor
+state: pr-open-awaiting-human-review
+branch: feat/visual-node-editor
+base: main (393bce5)
+risk_tier: 1
+always_human_paths: []
+budget_exceeded: true
+verification_record: 02-DOCS/wiki/sdd/verifications/visual-node-editor-2026-12-17-r2.md
+closing_review: 02-DOCS/wiki/sdd/reviews/visual-node-editor.md
+date: 2026-12-17

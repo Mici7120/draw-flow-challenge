@@ -103,4 +103,16 @@
 - **why:** Guarantees lossless round-trips with Sub-spec 1, enforces identical live guardrails across both mouse and 100% keyboard port-wiring flows, makes `>= 80%` unit coverage on graph conversion fast and deterministic, prepares a clean reactive `graph` seam for Sub-spec 3's live Python preview, and keeps `backend/` untouched during Sub-spec 2.
 - **supersedes:** none
 
+---
+
+## D-0009 — Land Sub-spec 2 via PR awaiting human review (no self-merge) & Vite proxy default `:8081`
+- **date:** 2026-12-17
+- **context:** `feat/visual-node-editor` passed closing verification (`r2`, commit `d9e0b9f`, 10 files / 46 tests, 94.98% domain line coverage, 0 `axe-core` violations, live Sub-spec 1 save/reload/run round-trip green, `backend/` untouched) and Round 2 whole-branch closing review (`APPROVE`, 0 findings). During Stage 5 pre-closing verification, Vite's default `/api` proxy target was also aligned from `:8080` to `:8081` to match `backend/cmd/server/main.go`. `rsc risk --base origin/main` classifies the branch as Tier 1 with zero `REVIEW.md` always-human paths, but the greenfield `frontend/` workspace exceeds the 400-line / 12-file PR review budget.
+- **options considered:**
+  1. Open Pull Request against `main` and leave it open for human review without self-merging.
+  2. Self-merge the PR automatically under autopilot because `rsc risk` is Tier 1.
+- **decision:** Option 1 — open PR on `feat/visual-node-editor` against `main` and leave open for human review.
+- **why:** Respects `02-DOCS/wiki/sdd/config.yaml`'s `ask-on-risk` delivery strategy above the 400-line / 12-file review budget and gives the human owner final sign-off on the greenfield Vue 3 + DrawFlow frontend before starting Sub-spec 3.
+- **supersedes:** none
+
 
