@@ -1,8 +1,10 @@
 import {
   BLOCK_KINDS,
   COMPARE_OPERATORS,
+  HTTP_METHODS,
   MATH_OPERATORS,
   MAX_NODES,
+  MAX_STRING_LITERAL_BYTES,
   type Graph,
   type GraphEdge,
   type GraphNode,
@@ -17,7 +19,7 @@ export interface PreviewResult {
 }
 
 export type PythonTokenKind =
-  "keyword" | "builtin" | "number" | "operator" | "identifier" | "plain";
+  "keyword" | "builtin" | "number" | "string" | "operator" | "identifier" | "plain";
 
 export interface PythonToken {
   kind: PythonTokenKind;
@@ -27,10 +29,12 @@ export interface PythonToken {
 const INDENT_UNIT = "    ";
 const MAX_EXPANDED_EXPR_NODES = 1000;
 const IDENT_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const utf8Encoder = new TextEncoder();
 
 const VALID_KINDS = new Set<string>(BLOCK_KINDS);
 const VALID_MATH_OPS = new Set<string>(MATH_OPERATORS);
 const VALID_COMPARE_OPS = new Set<string>(COMPARE_OPERATORS);
+const VALID_HTTP_METHODS = new Set<string>(HTTP_METHODS);
 
 // Mirrors backend/internal/program/validate.go reservedIdentifiers verbatim.
 const RESERVED_IDENTIFIERS = new Set<string>([
@@ -91,6 +95,9 @@ const RESERVED_IDENTIFIERS = new Set<string>([
   "object",
   "print",
   "range",
+  "str",
+  "http_get",
+  "http_post",
   "int",
   "float",
   "bool",
@@ -100,7 +107,7 @@ const RESERVED_IDENTIFIERS = new Set<string>([
 ]);
 
 const PREVIEW_KEYWORDS = new Set<string>(["if", "else", "for", "in", "pass"]);
-const PREVIEW_BUILTINS = new Set<string>(["print", "range"]);
+const PREVIEW_BUILTINS = new Set<string>(["print", "range", "str", "http_get", "http_post"]);
 
 type Stmt =
   | { kind: "assign"; name: string; value: Expr }
@@ -110,8 +117,11 @@ type Stmt =
 
 type Expr =
   | { kind: "number"; value: number }
+  | { kind: "string"; value: string }
   | { kind: "variable"; name: string }
-  | { kind: "math"; operator: string; left: Expr; right: Expr };
+  | { kind: "math"; operator: string; left: Expr; right: Expr }
+  | { kind: "concat"; left: Expr; right: Expr }
+  | { kind: "http_request"; method: string; url: Expr; body: Expr | null };
 
 interface IndexedEdge {
   idx: number;
@@ -506,6 +516,62 @@ class GraphValidator {
     return null;
   }
 
+  private resolveStringInput(
+    targetId: string,
+    port: string,
+    inline: string | undefined,
+    required: boolean,
+    exprStack: Set<string>,
+  ): Expr | null {
+    const edges = this.incoming.get(portKey(targetId, port)) ?? [];
+    for (const ie of edges) {
+      this.usedEdges.add(ie.idx);
+    }
+    if (edges.length > 1) {
+      this.addIssue(
+        targetId,
+        "ambiguous_connection",
+        `input port "${port}" has multiple incoming connections`,
+      );
+      return null;
+    }
+    if (edges.length === 1) {
+      const edge = edges[0]!.edge;
+      if (edge.source_port !== "value") {
+        this.addIssue(
+          targetId,
+          "invalid_connection",
+          `input port "${port}" must connect from source port "value"`,
+        );
+        return null;
+      }
+      return this.resolveExprNode(edge.source, exprStack);
+    }
+    if (inline !== undefined) {
+      if (utf8Encoder.encode(inline).byteLength > MAX_STRING_LITERAL_BYTES) {
+        this.addIssue(
+          targetId,
+          "string_too_long",
+          `input "${port}" exceeds maximum length (${MAX_STRING_LITERAL_BYTES} bytes)`,
+        );
+        return null;
+      }
+      if (required && inline.trim() === "") {
+        this.addIssue(targetId, "missing_input", `required input "${port}" must not be blank`);
+        return null;
+      }
+      return { kind: "string", value: inline };
+    }
+    if (required) {
+      this.addIssue(
+        targetId,
+        "missing_input",
+        `required input "${port}" is not connected or provided`,
+      );
+    }
+    return null;
+  }
+
   private resolveExprNode(nodeId: string, exprStack: Set<string>): Expr | null {
     if (exprStack.has(nodeId)) {
       this.addIssue(nodeId, "cycle_detected", "expression connection contains a cycle");
@@ -540,6 +606,21 @@ class GraphValidator {
           }
           return { kind: "number", value: node.data.value };
         }
+        case "string": {
+          if (node.data.text === undefined) {
+            this.addIssue(node.id, "missing_input", "string block is missing text value");
+            return null;
+          }
+          if (utf8Encoder.encode(node.data.text).byteLength > MAX_STRING_LITERAL_BYTES) {
+            this.addIssue(
+              node.id,
+              "string_too_long",
+              `string literal exceeds maximum length (${MAX_STRING_LITERAL_BYTES} bytes)`,
+            );
+            return null;
+          }
+          return { kind: "string", value: node.data.text };
+        }
         case "variable": {
           const name = node.data.name ?? "";
           if (!isValidPythonIdentifier(name)) {
@@ -564,11 +645,50 @@ class GraphValidator {
           }
           return { kind: "math", operator: op, left, right };
         }
+        case "concat": {
+          const left = this.resolveInput(node.id, "left", node.data.left, exprStack);
+          const right = this.resolveInput(node.id, "right", node.data.right, exprStack);
+          if (!left || !right) {
+            return null;
+          }
+          return { kind: "concat", left, right };
+        }
+        case "http_request": {
+          const method = (node.data.method ?? "").trim().toUpperCase();
+          if (!VALID_HTTP_METHODS.has(method)) {
+            this.addIssue(
+              node.id,
+              "invalid_method",
+              `unsupported HTTP method "${node.data.method ?? ""}" (use GET or POST)`,
+            );
+          }
+          const urlExpr = this.resolveStringInput(node.id, "url", node.data.url, true, exprStack);
+          let bodyExpr: Expr | null = null;
+          if (method === "POST") {
+            bodyExpr = this.resolveStringInput(node.id, "body", node.data.body, false, exprStack);
+          } else {
+            const bodyEdges = this.incoming.get(portKey(node.id, "body")) ?? [];
+            for (const ie of bodyEdges) {
+              this.usedEdges.add(ie.idx);
+            }
+            if (bodyEdges.length > 0) {
+              this.addIssue(
+                node.id,
+                "invalid_connection",
+                "GET http_request cannot have a body connection",
+              );
+            }
+          }
+          if (!urlExpr || !VALID_HTTP_METHODS.has(method)) {
+            return null;
+          }
+          return { kind: "http_request", method, url: urlExpr, body: bodyExpr };
+        }
         default: {
           this.addIssue(
             node.id,
             "invalid_connection",
-            `block kind "${node.kind}" cannot be used as a numeric expression`,
+            `block kind "${node.kind}" cannot be used as a value expression`,
           );
           return null;
         }
@@ -579,23 +699,56 @@ class GraphValidator {
   }
 
   private checkIntegerLiteralBound(blockId: string, port: string, expr: Expr | null): void {
-    if (!expr || expr.kind !== "number") {
+    if (!expr) {
       return;
     }
-    if (Math.trunc(expr.value) !== expr.value) {
+    if (expr.kind === "number" && Math.trunc(expr.value) !== expr.value) {
       this.addIssue(
         blockId,
         "non_integer_bound",
         `for loop "${port}" literal bound must be an integer`,
       );
+    } else if (expr.kind === "string") {
+      this.addIssue(
+        blockId,
+        "non_integer_bound",
+        `for loop "${port}" bound must be an integer, not a string`,
+      );
     }
   }
+}
+
+export function quotePythonString(value: string): string {
+  let out = '"';
+  for (const ch of value) {
+    if (ch === "\\") {
+      out += "\\\\";
+    } else if (ch === '"') {
+      out += '\\"';
+    } else if (ch === "\n") {
+      out += "\\n";
+    } else if (ch === "\r") {
+      out += "\\r";
+    } else if (ch === "\t") {
+      out += "\\t";
+    } else {
+      const code = ch.codePointAt(0) ?? 0;
+      if (code < 0x20 || code === 0x7f) {
+        out += `\\x${code.toString(16).padStart(2, "0")}`;
+      } else {
+        out += ch;
+      }
+    }
+  }
+  return `${out}"`;
 }
 
 function emitExpr(expr: Expr, wrapMath: boolean): string {
   switch (expr.kind) {
     case "number":
       return formatPythonNumber(expr.value);
+    case "string":
+      return quotePythonString(expr.value);
     case "variable":
       return expr.name;
     case "math": {
@@ -603,6 +756,20 @@ function emitExpr(expr: Expr, wrapMath: boolean): string {
       const right = emitExpr(expr.right, true);
       const rendered = `${left} ${expr.operator} ${right}`;
       return wrapMath ? `(${rendered})` : rendered;
+    }
+    case "concat": {
+      const left = emitExpr(expr.left, false);
+      const right = emitExpr(expr.right, false);
+      const rendered = `str(${left}) + str(${right})`;
+      return wrapMath ? `(${rendered})` : rendered;
+    }
+    case "http_request": {
+      const urlStr = emitExpr(expr.url, false);
+      if (expr.method === "GET") {
+        return `http_get(${urlStr})`;
+      }
+      const bodyStr = expr.body ? emitExpr(expr.body, false) : '""';
+      return `http_post(${urlStr}, ${bodyStr})`;
     }
   }
 }
@@ -680,14 +847,17 @@ export function previewProgram(graph: Graph): PreviewResult {
   return { status: "valid", code: lines.join("\n"), issues: [] };
 }
 
-const TOKEN_PATTERN = /([A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|==|!=|<=|>=|[+\-*/=<>]|\s+|.)/g;
+const TOKEN_PATTERN =
+  /("(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|==|!=|<=|>=|[+\-*/=<>]|\s+|.)/g;
 
 export function tokenizePythonLine(line: string): PythonToken[] {
   const tokens: PythonToken[] = [];
   for (const match of line.matchAll(TOKEN_PATTERN)) {
     const text = match[0];
     let kind: PythonTokenKind = "plain";
-    if (/^[A-Za-z_]/.test(text)) {
+    if (text.startsWith('"')) {
+      kind = "string";
+    } else if (/^[A-Za-z_]/.test(text)) {
       if (PREVIEW_KEYWORDS.has(text)) {
         kind = "keyword";
       } else if (PREVIEW_BUILTINS.has(text)) {

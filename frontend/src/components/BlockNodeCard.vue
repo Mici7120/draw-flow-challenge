@@ -4,6 +4,7 @@ import { isValuePortWired } from "../domain/guardrails";
 import {
   BLOCK_CATALOG,
   COMPARE_OPERATORS,
+  HTTP_METHODS,
   MATH_OPERATORS,
   type GraphNode,
   parseOptionalNumber,
@@ -61,13 +62,20 @@ function isWired(portName: string): boolean {
   return isValuePortWired(props.workspace.graph.value, props.node.id, portName);
 }
 
-function onTextField(field: "name" | "operator", event: Event): void {
-  const target = event.target as HTMLInputElement | HTMLSelectElement;
+function onTextField(
+  field: "name" | "operator" | "text" | "method" | "url" | "body",
+  event: Event,
+): void {
+  const target = event.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
   const val = target.value;
   if (field === "name") {
     props.workspace.updateNodeData(props.node.id, { name: val === "" ? undefined : val });
-  } else {
+  } else if (field === "operator") {
     props.workspace.updateNodeData(props.node.id, { operator: val });
+  } else if (field === "method") {
+    props.workspace.updateNodeData(props.node.id, { method: val });
+  } else {
+    props.workspace.updateNodeData(props.node.id, { [field]: val });
   }
 }
 
@@ -210,6 +218,94 @@ function onCardKeydown(event: KeyboardEvent): void {
           @input="onNumberField('value', $event)"
           @blur="onNumberBlur('value')"
         />
+      </template>
+
+      <template v-else-if="node.kind === 'string'">
+        <label class="field-label" :for="`${node.id}-text`">Text value</label>
+        <input
+          :id="`${node.id}-text`"
+          type="text"
+          class="field-input"
+          placeholder="Hello"
+          :value="node.data.text ?? ''"
+          @input="onTextField('text', $event)"
+        />
+      </template>
+
+      <template v-else-if="node.kind === 'concat'">
+        <div class="field-header-row">
+          <label class="field-label" :for="`${node.id}-left`">Left literal</label>
+          <span v-if="isWired('left')" class="wired-pill">Wired</span>
+        </div>
+        <input
+          :id="`${node.id}-left`"
+          type="text"
+          inputmode="decimal"
+          class="field-input"
+          placeholder="Wire a value or type a number"
+          :disabled="isWired('left')"
+          :value="numberDrafts.left"
+          @input="onNumberField('left', $event)"
+          @blur="onNumberBlur('left')"
+        />
+
+        <div class="field-header-row">
+          <label class="field-label" :for="`${node.id}-right`">Right literal</label>
+          <span v-if="isWired('right')" class="wired-pill">Wired</span>
+        </div>
+        <input
+          :id="`${node.id}-right`"
+          type="text"
+          inputmode="decimal"
+          class="field-input"
+          placeholder="Wire a value or type a number"
+          :disabled="isWired('right')"
+          :value="numberDrafts.right"
+          @input="onNumberField('right', $event)"
+          @blur="onNumberBlur('right')"
+        />
+      </template>
+
+      <template v-else-if="node.kind === 'http_request'">
+        <label class="field-label" :for="`${node.id}-method`">HTTP method</label>
+        <select
+          :id="`${node.id}-method`"
+          class="field-input"
+          :value="(node.data.method ?? 'GET').toUpperCase()"
+          @change="onTextField('method', $event)"
+        >
+          <option v-for="m in HTTP_METHODS" :key="m" :value="m">{{ m }}</option>
+        </select>
+
+        <div class="field-header-row">
+          <label class="field-label" :for="`${node.id}-url`">URL (https://)</label>
+          <span v-if="isWired('url')" class="wired-pill">Wired</span>
+        </div>
+        <input
+          :id="`${node.id}-url`"
+          type="url"
+          class="field-input"
+          placeholder="https://example.com"
+          :disabled="isWired('url')"
+          :value="node.data.url ?? ''"
+          @input="onTextField('url', $event)"
+        />
+
+        <template v-if="(node.data.method ?? 'GET').toUpperCase() === 'POST'">
+          <div class="field-header-row">
+            <label class="field-label" :for="`${node.id}-body`">Request body</label>
+            <span v-if="isWired('body')" class="wired-pill">Wired</span>
+          </div>
+          <input
+            :id="`${node.id}-body`"
+            type="text"
+            class="field-input"
+            placeholder="Optional body text"
+            :disabled="isWired('body')"
+            :value="node.data.body ?? ''"
+            @input="onTextField('body', $event)"
+          />
+        </template>
       </template>
 
       <template v-else-if="node.kind === 'variable'">

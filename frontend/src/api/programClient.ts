@@ -37,7 +37,7 @@ export interface RunResult {
   output: string;
   output_truncated: boolean;
   truncation_notice?: string;
-  variables: Record<string, number>;
+  variables: Record<string, number | string>;
   error?: RunErrorDetail;
 }
 
@@ -315,10 +315,10 @@ function normalizeRunResult(raw: Record<string, unknown>): RunResult {
   const output = typeof raw.output === "string" ? raw.output : "";
   const output_truncated = Boolean(raw.output_truncated);
 
-  const variables: Record<string, number> = {};
+  const variables: Record<string, number | string> = {};
   if (isRecord(raw.variables)) {
     for (const [key, val] of Object.entries(raw.variables)) {
-      if (typeof val === "number" && Number.isFinite(val)) {
+      if ((typeof val === "number" && Number.isFinite(val)) || typeof val === "string") {
         variables[key] = val;
       }
     }

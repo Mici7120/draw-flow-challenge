@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { RunStatus } from "../api/programClient";
-import { formatPythonNumber, tokenizePythonLine, type PythonToken } from "../domain/pythonPreview";
+import {
+  formatPythonNumber,
+  quotePythonString,
+  tokenizePythonLine,
+  type PythonToken,
+} from "../domain/pythonPreview";
 import { BLOCK_CATALOG } from "../domain/programModel";
 import type { EditorWorkspace } from "../state/useEditorWorkspace";
 
@@ -26,7 +31,10 @@ const sortedVariables = computed<Array<[string, string]>>(() => {
   }
   return Object.entries(vars)
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([name, val]) => [name, formatPythonNumber(val)]);
+    .map(([name, val]) => [
+      name,
+      typeof val === "string" ? quotePythonString(val) : formatPythonNumber(val),
+    ]);
 });
 
 const canCopy = computed(
@@ -507,6 +515,10 @@ async function handleRun(): Promise<void> {
 
 .tok-number {
   color: var(--color-syntax-number);
+}
+
+.tok-string {
+  color: var(--color-syntax-string);
 }
 
 .tok-operator {

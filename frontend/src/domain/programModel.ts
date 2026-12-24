@@ -1,8 +1,20 @@
 export type NodeKind =
-  "start" | "code_block" | "number" | "variable" | "assign" | "math" | "if_else" | "for" | "output";
+  | "start"
+  | "code_block"
+  | "number"
+  | "variable"
+  | "assign"
+  | "math"
+  | "if_else"
+  | "for"
+  | "output"
+  | "string"
+  | "concat"
+  | "http_request";
 
 export type MathOperator = "+" | "-" | "*" | "/";
 export type CompareOperator = "==" | "!=" | "<" | "<=" | ">" | ">=";
+export type HttpMethod = "GET" | "POST";
 export type PortFamily = "flow" | "value";
 export type BlockCategory = "flow" | "statement" | "value";
 
@@ -19,6 +31,10 @@ export interface NodeData {
   right?: number;
   from?: number;
   to?: number;
+  text?: string;
+  method?: string;
+  url?: string;
+  body?: string;
 }
 
 export interface GraphNode {
@@ -80,10 +96,12 @@ export interface BlockSpec {
 
 export const MAX_NODES = 100;
 export const MAX_NAME_LENGTH = 120;
+export const MAX_STRING_LITERAL_BYTES = 16 * 1024;
 export const BLOCK_DND_MIME = "application/x-drawflow-block-kind";
 
 export const MATH_OPERATORS: readonly MathOperator[] = ["+", "-", "*", "/"];
 export const COMPARE_OPERATORS: readonly CompareOperator[] = ["==", "!=", "<", "<=", ">", ">="];
+export const HTTP_METHODS: readonly HttpMethod[] = ["GET", "POST"];
 
 export const BLOCK_KINDS: readonly NodeKind[] = [
   "start",
@@ -93,8 +111,11 @@ export const BLOCK_KINDS: readonly NodeKind[] = [
   "assign",
   "output",
   "number",
+  "string",
   "variable",
   "math",
+  "concat",
+  "http_request",
 ];
 
 export const BLOCK_CATALOG: Readonly<Record<NodeKind, BlockSpec>> = {
@@ -196,6 +217,36 @@ export const BLOCK_CATALOG: Readonly<Record<NodeKind, BlockSpec>> = {
     ],
     outputs: [{ name: "value", label: "Value", family: "value", maxConnections: null }],
     defaultData: () => ({ operator: "+" }),
+  },
+  string: {
+    kind: "string",
+    label: "String",
+    category: "value",
+    inputs: [],
+    outputs: [{ name: "value", label: "Value", family: "value", maxConnections: null }],
+    defaultData: () => ({ text: "" }),
+  },
+  concat: {
+    kind: "concat",
+    label: "Concat",
+    category: "value",
+    inputs: [
+      { name: "left", label: "Left", family: "value", maxConnections: 1 },
+      { name: "right", label: "Right", family: "value", maxConnections: 1 },
+    ],
+    outputs: [{ name: "value", label: "Value", family: "value", maxConnections: null }],
+    defaultData: () => ({}),
+  },
+  http_request: {
+    kind: "http_request",
+    label: "HTTP Request",
+    category: "value",
+    inputs: [
+      { name: "url", label: "URL", family: "value", maxConnections: 1 },
+      { name: "body", label: "Body", family: "value", maxConnections: 1 },
+    ],
+    outputs: [{ name: "value", label: "Value", family: "value", maxConnections: null }],
+    defaultData: () => ({ method: "GET", url: "" }),
   },
 };
 
