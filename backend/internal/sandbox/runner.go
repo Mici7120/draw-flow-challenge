@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	_ "embed"
@@ -16,6 +17,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/Mici7120/draw-flow-challenge/backend/internal/httpguard"
 )
 
 //go:embed harness.py
@@ -33,15 +36,18 @@ const (
 	defaultMaxOutputBytes = 64 * 1024
 	defaultMaxOutputLines = 1000
 	maxSideChannelBytes   = 1 << 20
+	maxHTTPReqLineBytes   = 256 * 1024
 )
 
 // Config tunes isolated Python 3.12 execution limits.
 type Config struct {
-	PythonBin      string
-	Timeout        time.Duration
-	MemoryLimitMB  int
-	MaxOutputBytes int
-	MaxOutputLines int
+	PythonBin         string
+	Timeout           time.Duration
+	MemoryLimitMB     int
+	MaxOutputBytes    int
+	MaxOutputLines    int
+	HTTPConfig        *httpguard.Config
+	HTTPClientFactory func() *httpguard.Client
 }
 
 // ErrorDetail carries a sanitized, user-facing failure code and message.
@@ -52,12 +58,12 @@ type ErrorDetail struct {
 
 // Outcome represents the complete result of a sandboxed Python execution attempt.
 type Outcome struct {
-	Status           string             `json:"status"`
-	Output           string             `json:"output"`
-	OutputTruncated  bool               `json:"output_truncated"`
-	TruncationNotice string             `json:"truncation_notice,omitempty"`
-	Variables        map[string]float64 `json:"variables"`
-	Error            *ErrorDetail       `json:"error,omitempty"`
+	Status           string         `json:"status"`
+	Output           string         `json:"output"`
+	OutputTruncated  bool           `json:"output_truncated"`
+	TruncationNotice string         `json:"truncation_notice,omitempty"`
+	Variables        map[string]any `json:"variables"`
+	Error            *ErrorDetail   `json:"error,omitempty"`
 }
 
 // Runner executes validated Python 3.12 code inside an isolated subprocess.
@@ -82,13 +88,17 @@ func NewRunner(cfg Config) *Runner {
 	if cfg.MaxOutputLines <= 0 {
 		cfg.MaxOutputLines = defaultMaxOutputLines
 	}
+	if cfg.HTTPConfig == nil {
+		def := httpguard.DefaultConfig()
+		cfg.HTTPConfig = &def
+	}
 	return &Runner{cfg: cfg}
 }
 
 type harnessPayload struct {
-	Status    string             `json:"status"`
-	Variables map[string]float64 `json:"variables"`
-	Error     *ErrorDetail       `json:"error,omitempty"`
+	Status    string         `json:"status"`
+	Variables map[string]any `json:"variables"`
+	Error     *ErrorDetail   `json:"error,omitempty"`
 }
 
 // Run checks the Python AST allowlist and executes code inside an isolated subprocess.
@@ -97,7 +107,7 @@ func (r *Runner) Run(ctx context.Context, pythonCode string) Outcome {
 		return Outcome{
 			Status:    StatusSucceeded,
 			Output:    "",
-			Variables: map[string]float64{},
+			Variables: map[string]any{},
 		}
 	}
 
@@ -121,6 +131,22 @@ func (r *Runner) Run(ctx context.Context, pythonCode string) Outcome {
 	}
 	defer func() { _ = varR.Close() }()
 
+	httpReqR, httpReqW, err := os.Pipe()
+	if err != nil {
+		_ = outW.Close()
+		_ = varW.Close()
+		return internalFailure()
+	}
+	defer func() { _ = httpReqR.Close() }()
+
+	httpResR, httpResW, err := os.Pipe()
+	if err != nil {
+		_ = outW.Close()
+		_ = varW.Close()
+		_ = httpReqW.Close()
+		return internalFailure()
+	}
+
 	runCtx, cancel := context.WithTimeout(ctx, r.cfg.Timeout)
 	defer cancel()
 
@@ -130,17 +156,23 @@ func (r *Runner) Run(ctx context.Context, pythonCode string) Outcome {
 	cmd.Stdin = strings.NewReader(pythonCode)
 	cmd.Stdout = outW
 	cmd.Stderr = io.Discard
-	cmd.ExtraFiles = []*os.File{varW}
+	// ExtraFiles map sequentially to fd 3 (result), fd 4 (http_req), fd 5 (http_res).
+	cmd.ExtraFiles = []*os.File{varW, httpReqW, httpResR}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	if err := cmd.Start(); err != nil {
 		_ = outW.Close()
 		_ = varW.Close()
+		_ = httpReqW.Close()
+		_ = httpResR.Close()
+		_ = httpResW.Close()
 		return internalFailure()
 	}
-	// Close parent copies of write ends so readers observe EOF cleanly when child exits.
+	// Close parent copies of child-owned pipe ends so readers observe EOF cleanly when child exits.
 	_ = outW.Close()
 	_ = varW.Close()
+	_ = httpReqW.Close()
+	_ = httpResR.Close()
 
 	pid := cmd.Process.Pid
 	var (
@@ -167,13 +199,14 @@ func (r *Runner) Run(ctx context.Context, pythonCode string) Outcome {
 		}
 	}()
 
+	httpClient := r.newHTTPClient()
 	var (
 		capturedOut string
 		truncated   bool
 		sideBytes   []byte
 		ioWG        sync.WaitGroup
 	)
-	ioWG.Add(2)
+	ioWG.Add(3)
 	go func() {
 		defer ioWG.Done()
 		capturedOut, truncated = readBoundedOutput(outR, r.cfg.MaxOutputBytes, r.cfg.MaxOutputLines)
@@ -181,6 +214,11 @@ func (r *Runner) Run(ctx context.Context, pythonCode string) Outcome {
 	go func() {
 		defer ioWG.Done()
 		sideBytes, _ = io.ReadAll(io.LimitReader(varR, maxSideChannelBytes))
+	}()
+	go func() {
+		defer ioWG.Done()
+		defer func() { _ = httpResW.Close() }()
+		serveHTTPBridge(runCtx, httpReqR, httpResW, httpClient)
 	}()
 
 	waitErr := cmd.Wait()
@@ -196,7 +234,7 @@ func (r *Runner) Run(ctx context.Context, pythonCode string) Outcome {
 	out := Outcome{
 		Output:          strings.TrimSuffix(capturedOut, "\n"),
 		OutputTruncated: truncated,
-		Variables:       map[string]float64{},
+		Variables:       map[string]any{},
 	}
 	if truncated {
 		out.TruncationNotice = fmt.Sprintf("output truncated: exceeded limit (%d bytes or %d lines)", r.cfg.MaxOutputBytes, r.cfg.MaxOutputLines)
@@ -281,10 +319,47 @@ func readBoundedOutput(r io.Reader, maxBytes, maxLines int) (string, bool) {
 	return buf.String(), truncated
 }
 
+func (r *Runner) newHTTPClient() *httpguard.Client {
+	if r.cfg.HTTPClientFactory != nil {
+		return r.cfg.HTTPClientFactory()
+	}
+	if r.cfg.HTTPConfig != nil {
+		return httpguard.NewClient(*r.cfg.HTTPConfig)
+	}
+	return httpguard.NewClient(httpguard.DefaultConfig())
+}
+
+func serveHTTPBridge(ctx context.Context, reqR io.Reader, resW io.Writer, client *httpguard.Client) {
+	scanner := bufio.NewScanner(reqR)
+	scanner.Buffer(make([]byte, 4096), maxHTTPReqLineBytes)
+	enc := json.NewEncoder(resW)
+
+	for scanner.Scan() {
+		if ctx.Err() != nil {
+			return
+		}
+		var req httpguard.Request
+		if err := json.Unmarshal(scanner.Bytes(), &req); err != nil {
+			if err := enc.Encode(httpguard.Response{
+				OK:      false,
+				Code:    "http_invalid_request",
+				Message: "invalid HTTP request payload",
+			}); err != nil {
+				return
+			}
+			continue
+		}
+		resp := client.Do(ctx, req)
+		if err := enc.Encode(resp); err != nil {
+			return
+		}
+	}
+}
+
 func internalFailure() Outcome {
 	return Outcome{
 		Status:    StatusRuntimeError,
-		Variables: map[string]float64{},
+		Variables: map[string]any{},
 		Error: &ErrorDetail{
 			Code:    "sandbox_internal_error",
 			Message: "sandbox runner failed to execute program",

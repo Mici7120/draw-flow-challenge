@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/Mici7120/draw-flow-challenge/backend/internal/httpapi"
+	"github.com/Mici7120/draw-flow-challenge/backend/internal/httpguard"
 	"github.com/Mici7120/draw-flow-challenge/backend/internal/sandbox"
 	"github.com/Mici7120/draw-flow-challenge/backend/internal/service"
 	"github.com/Mici7120/draw-flow-challenge/backend/internal/store"
@@ -25,6 +27,12 @@ func main() {
 	pythonBin := envOr("PYTHON_BIN", "python3")
 	runTimeout := envDuration("RUN_TIMEOUT", 5*time.Second)
 	runMemoryMB := envInt("RUN_MEMORY_MB", 128)
+	httpCfg := httpguard.DefaultConfig()
+	httpCfg.Enabled = envBool("HTTP_BLOCK_ENABLED", true)
+	httpCfg.AllowInsecureHTTP = envBool("HTTP_ALLOW_INSECURE_HTTP", false)
+	if rawHosts := strings.TrimSpace(os.Getenv("HTTP_ALLOWED_HOSTS")); rawHosts != "" {
+		httpCfg.AllowedHosts = strings.Split(rawHosts, ",")
+	}
 
 	dgClient, closeFn, err := store.NewGRPCClient(dgraphAddr)
 	if err != nil {
@@ -46,6 +54,7 @@ func main() {
 		PythonBin:     pythonBin,
 		Timeout:       runTimeout,
 		MemoryLimitMB: runMemoryMB,
+		HTTPConfig:    &httpCfg,
 	})
 	svc := service.NewProgramService(dgStore, runner, nil)
 	router := httpapi.NewRouter(svc, logger)
@@ -118,4 +127,16 @@ func envInt(key string, fallback int) int {
 		return fallback
 	}
 	return n
+}
+
+func envBool(key string, fallback bool) bool {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
+	if v == "" {
+		return fallback
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return fallback
+	}
+	return b
 }

@@ -86,6 +86,8 @@ func emitExpr(expr program.Expr, wrapMath bool) (string, error) {
 	switch e := expr.(type) {
 	case program.NumberExpr:
 		return formatNumber(e.Value), nil
+	case program.StringExpr:
+		return quotePythonString(e.Value), nil
 	case program.VarExpr:
 		return e.Name, nil
 	case program.MathExpr:
@@ -102,9 +104,70 @@ func emitExpr(expr program.Expr, wrapMath bool) (string, error) {
 			return "(" + rendered + ")", nil
 		}
 		return rendered, nil
+	case program.ConcatExpr:
+		left, err := emitExpr(e.Left, false)
+		if err != nil {
+			return "", err
+		}
+		right, err := emitExpr(e.Right, false)
+		if err != nil {
+			return "", err
+		}
+		rendered := fmt.Sprintf("str(%s) + str(%s)", left, right)
+		if wrapMath {
+			return "(" + rendered + ")", nil
+		}
+		return rendered, nil
+	case program.HTTPRequestExpr:
+		urlStr, err := emitExpr(e.URL, false)
+		if err != nil {
+			return "", err
+		}
+		if e.Method == "GET" {
+			return fmt.Sprintf("http_get(%s)", urlStr), nil
+		}
+		if e.Method == "POST" {
+			bodyStr := `""`
+			if e.Body != nil {
+				bodyStr, err = emitExpr(e.Body, false)
+				if err != nil {
+					return "", err
+				}
+			}
+			return fmt.Sprintf("http_post(%s, %s)", urlStr, bodyStr), nil
+		}
+		return "", fmt.Errorf("unsupported HTTP method %q", e.Method)
 	default:
 		return "", fmt.Errorf("unsupported expression type %T", expr)
 	}
+}
+
+func quotePythonString(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 || r == 0x7f {
+				fmt.Fprintf(&b, `\x%02x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 func formatNumber(v float64) string {

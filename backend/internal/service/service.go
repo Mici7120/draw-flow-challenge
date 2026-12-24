@@ -34,13 +34,13 @@ type ErrorDetail struct {
 
 // RunResult is the structured execution result returned for saved or draft runs.
 type RunResult struct {
-	Status           string             `json:"status"`
-	PythonCode       string             `json:"python_code"`
-	Output           string             `json:"output"`
-	OutputTruncated  bool               `json:"output_truncated"`
-	TruncationNotice string             `json:"truncation_notice,omitempty"`
-	Variables        map[string]float64 `json:"variables"`
-	Error            *ErrorDetail       `json:"error,omitempty"`
+	Status           string         `json:"status"`
+	PythonCode       string         `json:"python_code"`
+	Output           string         `json:"output"`
+	OutputTruncated  bool           `json:"output_truncated"`
+	TruncationNotice string         `json:"truncation_notice,omitempty"`
+	Variables        map[string]any `json:"variables"`
+	Error            *ErrorDetail   `json:"error,omitempty"`
 }
 
 // ProgramService coordinates persistence, graph validation, codegen, and sandbox execution.
@@ -145,7 +145,7 @@ func (s *ProgramService) runGraph(ctx context.Context, g program.Graph) (RunResu
 	}
 	vars := outcome.Variables
 	if vars == nil {
-		vars = map[string]float64{}
+		vars = map[string]any{}
 	}
 	res := RunResult{
 		Status:           outcome.Status,

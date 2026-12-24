@@ -75,7 +75,7 @@ func TestValidateDraft(t *testing.T) {
 			name:     "unknown node kind rejected",
 			progName: "Unknown",
 			graph: program.Graph{
-				Nodes: []program.Node{{ID: "n1", Kind: "http_request"}},
+				Nodes: []program.Node{{ID: "n1", Kind: "unsupported_kind"}},
 			},
 			wantCode: "invalid_node_kind",
 		},

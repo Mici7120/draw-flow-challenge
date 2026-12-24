@@ -90,7 +90,7 @@ func TestHTTPAPI_EndToEndAcceptanceCriteria(t *testing.T) {
 		if err := json.NewDecoder(rec.Body).Decode(&res); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if res.Status != "succeeded" || res.PythonCode != "x = 2 + 3\nprint(x)" || res.Output != "5" || res.Variables["x"] != 5 {
+		if res.Status != "succeeded" || res.PythonCode != "x = 2 + 3\nprint(x)" || res.Output != "5" || res.Variables["x"] != float64(5) {
 			t.Fatalf("unexpected RunResult: %+v", res)
 		}
 	})
@@ -113,7 +113,7 @@ func TestHTTPAPI_EndToEndAcceptanceCriteria(t *testing.T) {
 		}
 		var res service.RunResult
 		_ = json.NewDecoder(rec.Body).Decode(&res)
-		if res.Status != "succeeded" || res.Output != "" || res.Variables["total"] != 20 {
+		if res.Status != "succeeded" || res.Output != "" || res.Variables["total"] != float64(20) {
 			t.Fatalf("unexpected RunResult: %+v", res)
 		}
 	})
@@ -175,7 +175,7 @@ func TestHTTPAPI_EndToEndAcceptanceCriteria(t *testing.T) {
 		rec := doJSON(t, h, http.MethodPost, "/api/v1/programs/run", map[string]any{"graph": loopGraph})
 		var res service.RunResult
 		_ = json.NewDecoder(rec.Body).Decode(&res)
-		if res.Status != "succeeded" || res.Variables["total"] != 10 || res.Variables["i"] != 4 {
+		if res.Status != "succeeded" || res.Variables["total"] != float64(10) || res.Variables["i"] != float64(4) {
 			t.Fatalf("AC-4 loop result = %+v, want total=10, i=4", res)
 		}
 	})
@@ -233,7 +233,7 @@ func TestHTTPAPI_EndToEndAcceptanceCriteria(t *testing.T) {
 		}
 		var runRes service.RunResult
 		_ = json.NewDecoder(recRun.Body).Decode(&runRes)
-		if runRes.Status != "succeeded" || runRes.Output != "7" || runRes.Variables["z"] != 7 {
+		if runRes.Status != "succeeded" || runRes.Output != "7" || runRes.Variables["z"] != float64(7) {
 			t.Fatalf("saved run result = %+v", runRes)
 		}
 	})
@@ -574,7 +574,7 @@ func TestHTTPAPI_ClosingReviewParity(t *testing.T) {
 		}
 		var res service.RunResult
 		_ = json.NewDecoder(rec.Body).Decode(&res)
-		if res.Status != sandbox.StatusSucceeded || res.Output != "42" || res.Variables["_x"] != 42 {
+		if res.Status != sandbox.StatusSucceeded || res.Output != "42" || res.Variables["_x"] != float64(42) {
 			t.Fatalf("unexpected RunResult for _x: %+v", res)
 		}
 	})
