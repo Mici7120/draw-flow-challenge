@@ -11,21 +11,26 @@ const (
 	MaxNodes = 100
 	// MaxNameLength is the maximum rune length of a trimmed program name.
 	MaxNameLength = 120
+	// MaxStringLiteralBytes is the maximum UTF-8 byte length of a string literal or inline URL/body.
+	MaxStringLiteralBytes = 16 * 1024
 )
 
 // NodeKind identifies the semantic role of a visual block.
 type NodeKind string
 
 const (
-	KindStart     NodeKind = "start"
-	KindCodeBlock NodeKind = "code_block"
-	KindNumber    NodeKind = "number"
-	KindVariable  NodeKind = "variable"
-	KindAssign    NodeKind = "assign"
-	KindMath      NodeKind = "math"
-	KindIfElse    NodeKind = "if_else"
-	KindFor       NodeKind = "for"
-	KindOutput    NodeKind = "output"
+	KindStart       NodeKind = "start"
+	KindCodeBlock   NodeKind = "code_block"
+	KindNumber      NodeKind = "number"
+	KindVariable    NodeKind = "variable"
+	KindAssign      NodeKind = "assign"
+	KindMath        NodeKind = "math"
+	KindIfElse      NodeKind = "if_else"
+	KindFor         NodeKind = "for"
+	KindOutput      NodeKind = "output"
+	KindString      NodeKind = "string"
+	KindConcat      NodeKind = "concat"
+	KindHTTPRequest NodeKind = "http_request"
 )
 
 // Position stores optional visual canvas coordinates preserved verbatim for the editor.
@@ -43,6 +48,10 @@ type NodeData struct {
 	Right    *float64 `json:"right,omitempty"`
 	From     *float64 `json:"from,omitempty"`
 	To       *float64 `json:"to,omitempty"`
+	Text     *string  `json:"text,omitempty"`
+	Method   string   `json:"method,omitempty"`
+	URL      *string  `json:"url,omitempty"`
+	Body     *string  `json:"body,omitempty"`
 }
 
 // Node represents one visual block inside a program graph.
@@ -195,3 +204,27 @@ type MathExpr struct {
 }
 
 func (MathExpr) exprNode() {}
+
+// StringExpr represents a string literal expression.
+type StringExpr struct {
+	Value string
+}
+
+func (StringExpr) exprNode() {}
+
+// ConcatExpr joins two expressions as strings via str(Left) + str(Right).
+type ConcatExpr struct {
+	Left  Expr
+	Right Expr
+}
+
+func (ConcatExpr) exprNode() {}
+
+// HTTPRequestExpr represents a host-mediated HTTP GET or POST request returning a string body.
+type HTTPRequestExpr struct {
+	Method string
+	URL    Expr
+	Body   Expr
+}
+
+func (HTTPRequestExpr) exprNode() {}

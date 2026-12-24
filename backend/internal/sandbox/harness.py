@@ -42,7 +42,19 @@ BLOCKED_NAMES = {
     "__builtins__", "__import__", "__loader__", "__spec__", "__name__",
 }
 
+SAFE_BUILTINS_NAMES = {"print", "range", "str", "http_get", "http_post"}
+
+MAX_STRING_LITERAL_BYTES = 16 * 1024
+MAX_STRING_VALUE_BYTES = 64 * 1024
+
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+class _HTTPError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
 
 
 def apply_limits(mem_mb):
@@ -69,8 +81,7 @@ def check_ast(source):
     except SyntaxError:
         return False
 
-    allowed_print_calls = set()
-    allowed_range_calls = set()
+    allowed_calls = set()
     call_funcs = set()
 
     for node in ast.walk(tree):
@@ -85,7 +96,7 @@ def check_ast(source):
                 or node.value.keywords
             ):
                 return False
-            allowed_print_calls.add(id(node.value))
+            allowed_calls.add(id(node.value))
             call_funcs.add(id(node.value.func))
         elif isinstance(node, ast.For):
             if not isinstance(node.target, ast.Name) or node.orelse:
@@ -98,36 +109,80 @@ def check_ast(source):
                 or node.iter.keywords
             ):
                 return False
-            allowed_range_calls.add(id(node.iter))
+            allowed_calls.add(id(node.iter))
             call_funcs.add(id(node.iter.func))
+        elif isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and not node.keywords:
+                if node.func.id == "str" and len(node.args) == 1:
+                    allowed_calls.add(id(node))
+                    call_funcs.add(id(node.func))
+                elif node.func.id == "http_get" and len(node.args) == 1:
+                    allowed_calls.add(id(node))
+                    call_funcs.add(id(node.func))
+                elif node.func.id == "http_post" and len(node.args) == 2:
+                    allowed_calls.add(id(node))
+                    call_funcs.add(id(node.func))
         elif isinstance(node, ast.Assign):
             if len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
                 return False
         elif isinstance(node, ast.Compare):
             if len(node.ops) != 1 or len(node.comparators) != 1:
                 return False
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+            if (
+                (isinstance(node.left, ast.Constant) and isinstance(node.left.value, str))
+                or (isinstance(node.right, ast.Constant) and isinstance(node.right.value, str))
+            ):
+                return False
         elif isinstance(node, ast.Constant):
-            if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            if isinstance(node.value, bool):
+                return False
+            if isinstance(node.value, str):
+                if len(node.value.encode("utf-8")) > MAX_STRING_LITERAL_BYTES:
+                    return False
+            elif not isinstance(node.value, (int, float)):
                 return False
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
-            if id(node) not in allowed_print_calls and id(node) not in allowed_range_calls:
+            if id(node) not in allowed_calls:
                 return False
         elif isinstance(node, ast.Name):
             if id(node) in call_funcs:
                 continue
-            if node.id.startswith("__") or node.id in BLOCKED_NAMES or node.id in ("print", "range"):
+            if node.id.startswith("__") or node.id in BLOCKED_NAMES or node.id in SAFE_BUILTINS_NAMES:
                 return False
 
     return tree
 
 
+def _open_optional_pipe(fd, mode):
+    try:
+        return os.fdopen(fd, mode, encoding="utf-8")
+    except OSError:
+        return None
+
+
 def main():
     mem_mb = int(sys.argv[1]) if len(sys.argv) > 1 else 128
     result_pipe = os.fdopen(3, "w", encoding="utf-8")
+    http_req_pipe = _open_optional_pipe(4, "w")
+    http_res_pipe = _open_optional_pipe(5, "r")
+
+    def close_http_pipes():
+        if http_req_pipe is not None:
+            try:
+                http_req_pipe.close()
+            except OSError:
+                pass
+        if http_res_pipe is not None:
+            try:
+                http_res_pipe.close()
+            except OSError:
+                pass
 
     def emit(payload):
+        close_http_pipes()
         result_pipe.write(json.dumps(payload))
         result_pipe.flush()
 
@@ -177,6 +232,7 @@ def main():
 
     _real_print = print
     _real_range = range
+    _real_str = str
 
     def _safe_print(arg):
         _real_print(arg, flush=True)
@@ -188,15 +244,69 @@ def main():
             raise TypeError("for loop bounds must evaluate to integers")
         return _real_range(start, stop)
 
+    def _safe_str(arg):
+        if isinstance(arg, bool) or not isinstance(arg, (int, float, str)):
+            raise TypeError("only numbers and strings can be converted to text")
+        if isinstance(arg, float) and not math.isfinite(arg):
+            raise ValueError("non-finite number")
+        out = _real_str(arg)
+        if len(out.encode("utf-8")) > MAX_STRING_VALUE_BYTES:
+            raise MemoryError("string exceeded maximum allowed size")
+        return out
+
+    def _http_call(method, url_val, body_val=""):
+        if not isinstance(url_val, str) or not isinstance(body_val, str):
+            raise TypeError("HTTP URL and body must be strings")
+        if http_req_pipe is None or http_res_pipe is None:
+            raise _HTTPError("http_disabled", "HTTP requests are disabled on this server")
+        payload = json.dumps({"method": method, "url": url_val, "body": body_val}) + "\n"
+        try:
+            http_req_pipe.write(payload)
+            http_req_pipe.flush()
+            line = http_res_pipe.readline()
+        except OSError:
+            raise _HTTPError("http_request_failed", "HTTP request bridge closed")
+        if not line:
+            raise _HTTPError("http_request_failed", "HTTP request bridge closed")
+        try:
+            resp = json.loads(line)
+        except ValueError:
+            raise _HTTPError("http_request_failed", "invalid HTTP bridge response")
+        if not resp.get("ok"):
+            raise _HTTPError(
+                resp.get("code") or "http_request_failed",
+                resp.get("message") or "HTTP request failed",
+            )
+        body = resp.get("body", "")
+        if not isinstance(body, str) or len(body.encode("utf-8")) > MAX_STRING_VALUE_BYTES:
+            raise _HTTPError("http_limit_exceeded", "HTTP response exceeded maximum allowed size")
+        return body
+
+    def _safe_http_get(url_val):
+        return _http_call("GET", url_val)
+
+    def _safe_http_post(url_val, body_val):
+        return _http_call("POST", url_val, body_val)
+
     safe_globals = {
         "__builtins__": {
             "print": _safe_print,
             "range": _safe_range,
+            "str": _safe_str,
+            "http_get": _safe_http_get,
+            "http_post": _safe_http_post,
         }
     }
 
     try:
         exec(compiled, safe_globals, safe_globals)
+    except _HTTPError as exc:
+        emit({
+            "status": "runtime_error",
+            "variables": {},
+            "error": {"code": exc.code, "message": exc.message},
+        })
+        return
     except ZeroDivisionError:
         emit({
             "status": "runtime_error",
@@ -216,11 +326,24 @@ def main():
             "error": {"code": "undefined_variable", "message": msg},
         })
         return
-    except TypeError:
+    except TypeError as exc:
+        msg = _real_str(exc)
+        if "for loop bounds" in msg:
+            code = "non_integer_bound"
+            safe_msg = "for loop bounds must evaluate to integers"
+        elif "HTTP URL" in msg:
+            code = "type_error"
+            safe_msg = "HTTP URL and body must be strings"
+        elif "only numbers and strings" in msg:
+            code = "type_error"
+            safe_msg = "only numbers and strings can be converted to text"
+        else:
+            code = "type_error"
+            safe_msg = "incompatible value types in operation"
         emit({
             "status": "runtime_error",
             "variables": {},
-            "error": {"code": "non_integer_bound", "message": "for loop bounds must evaluate to integers"},
+            "error": {"code": code, "message": safe_msg},
         })
         return
     except MemoryError:
@@ -267,6 +390,15 @@ def main():
                 })
                 return
             variables[k] = fv
+        elif isinstance(v, str):
+            if len(v.encode("utf-8")) > MAX_STRING_VALUE_BYTES:
+                emit({
+                    "status": "resource_limit",
+                    "variables": {},
+                    "error": {"code": "resource_limit_exceeded", "message": "string variable exceeded maximum allowed size"},
+                })
+                return
+            variables[k] = v
 
     emit({"status": "succeeded", "variables": variables})
 

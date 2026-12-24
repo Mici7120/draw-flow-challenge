@@ -99,6 +99,10 @@ function cloneNodeData(data: NodeData): NodeData {
   if (data.right !== undefined) copy.right = data.right;
   if (data.from !== undefined) copy.from = data.from;
   if (data.to !== undefined) copy.to = data.to;
+  if (data.text !== undefined) copy.text = data.text;
+  if (data.method !== undefined) copy.method = data.method;
+  if (data.url !== undefined) copy.url = data.url;
+  if (data.body !== undefined) copy.body = data.body;
   return copy;
 }
 

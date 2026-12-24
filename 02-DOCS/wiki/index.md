@@ -25,6 +25,7 @@
 | Program model, persistence & sandboxed execution | `02-DOCS/wiki/sdd/specs/program-model-and-execution.md` | Sub-spec 1 of 3 — visual program contract, Python translation, persistence, and sandboxed execution |
 | Visual node editor | `02-DOCS/wiki/sdd/specs/visual-node-editor.md` | Sub-spec 2 of 3 — interactive visual block editor, full mouse/keyboard operability, live wiring guardrails, and save/load workspace |
 | Live code view & run UI | `02-DOCS/wiki/sdd/specs/live-code-view-and-run-ui.md` | Sub-spec 3 of 3 — live read-only Python 3.12 preview, block-linked validation feedback, draft run UI, output, variables, and error handling |
+| String values & sandboxed HTTP request blocks | `02-DOCS/wiki/sdd/specs/strings-and-http-blocks.md` | Sub-spec 4 (draft) — string literals, concatenation, string output/comparisons, and host-mediated outbound HTTP GET/POST with SSRF protections |
 
 ### Plans (`sdd/plans/`)
 
@@ -33,6 +34,7 @@
 | Program model, persistence & sandboxed execution | `02-DOCS/wiki/sdd/plans/program-model-and-execution.md` | Technical architecture, contracts, testing strategy, and task breakdown for Sub-spec 1 |
 | Visual node editor | `02-DOCS/wiki/sdd/plans/visual-node-editor.md` | Technical architecture, DrawFlow adapter seam, contracts, WCAG 2.2 AA strategy, and task breakdown for Sub-spec 2 |
 | Live code view & run UI | `02-DOCS/wiki/sdd/plans/live-code-view-and-run-ui.md` | Technical architecture, Python preview parity mirror, run-result contracts, WCAG 2.2 AA tokens, and task breakdown for Sub-spec 3 |
+| String values & sandboxed HTTP request blocks | `02-DOCS/wiki/sdd/plans/strings-and-http-blocks.md` | Architecture, `httpguard` SSRF guard, host-mediated sandbox IPC (`fd 4`/`fd 5`), Go/TS contracts, and task breakdown for Sub-spec 4 |
 
 ### Analysis (`sdd/analysis/`)
 

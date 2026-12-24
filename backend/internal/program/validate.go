@@ -12,15 +12,23 @@ var (
 	identPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 	validKinds = map[NodeKind]bool{
-		KindStart:     true,
-		KindCodeBlock: true,
-		KindNumber:    true,
-		KindVariable:  true,
-		KindAssign:    true,
-		KindMath:      true,
-		KindIfElse:    true,
-		KindFor:       true,
-		KindOutput:    true,
+		KindStart:       true,
+		KindCodeBlock:   true,
+		KindNumber:      true,
+		KindVariable:    true,
+		KindAssign:      true,
+		KindMath:        true,
+		KindIfElse:      true,
+		KindFor:         true,
+		KindOutput:      true,
+		KindString:      true,
+		KindConcat:      true,
+		KindHTTPRequest: true,
+	}
+
+	validHTTPMethods = map[string]bool{
+		"GET":  true,
+		"POST": true,
 	}
 
 	validMathOps = map[string]bool{
@@ -53,7 +61,8 @@ var (
 		"eval": true, "exec": true, "compile": true, "input": true, "breakpoint": true,
 		"getattr": true, "setattr": true, "delattr": true, "globals": true, "locals": true,
 		"vars": true, "dir": true, "type": true, "object": true, "print": true,
-		"range": true, "int": true, "float": true, "bool": true, "exit": true, "quit": true,
+		"range": true, "str": true, "http_get": true, "http_post": true,
+		"int": true, "float": true, "bool": true, "exit": true, "quit": true,
 		"builtins": true,
 	}
 )
@@ -459,6 +468,20 @@ func (v *validator) resolveExprNode(nodeID string, exprStack map[string]bool) Ex
 			return nil
 		}
 		return NumberExpr{Value: *node.Data.Value}
+	case KindString:
+		if node.Data.Text == nil {
+			v.addIssue(node.ID, "missing_input", "string block is missing text value")
+			return nil
+		}
+		if !utf8.ValidString(*node.Data.Text) {
+			v.addIssue(node.ID, "invalid_string", "string block must contain valid UTF-8 text")
+			return nil
+		}
+		if len(*node.Data.Text) > MaxStringLiteralBytes {
+			v.addIssue(node.ID, "string_too_long", fmt.Sprintf("string literal exceeds maximum length (%d bytes)", MaxStringLiteralBytes))
+			return nil
+		}
+		return StringExpr{Value: *node.Data.Text}
 	case KindVariable:
 		if !isValidIdentifier(node.Data.Name) {
 			v.addIssue(node.ID, "invalid_identifier", fmt.Sprintf("invalid or reserved variable name %q", node.Data.Name))
@@ -479,19 +502,94 @@ func (v *validator) resolveExprNode(nodeID string, exprStack map[string]bool) Ex
 			Left:     left,
 			Right:    right,
 		}
+	case KindConcat:
+		left := v.resolveInput(node.ID, "left", node.Data.Left, exprStack)
+		right := v.resolveInput(node.ID, "right", node.Data.Right, exprStack)
+		if left == nil || right == nil {
+			return nil
+		}
+		return ConcatExpr{
+			Left:  left,
+			Right: right,
+		}
+	case KindHTTPRequest:
+		method := strings.ToUpper(strings.TrimSpace(node.Data.Method))
+		if !validHTTPMethods[method] {
+			v.addIssue(node.ID, "invalid_method", fmt.Sprintf("unsupported HTTP method %q (use GET or POST)", node.Data.Method))
+		}
+		urlExpr := v.resolveStringInput(node.ID, "url", node.Data.URL, true, exprStack)
+		var bodyExpr Expr
+		if method == "POST" {
+			bodyExpr = v.resolveStringInput(node.ID, "body", node.Data.Body, false, exprStack)
+		} else {
+			bodyEdges := v.in[portKey{nodeID: node.ID, port: "body"}]
+			for _, ie := range bodyEdges {
+				v.usedEdges[ie.idx] = true
+			}
+			if len(bodyEdges) > 0 {
+				v.addIssue(node.ID, "invalid_connection", "GET http_request cannot have a body connection")
+			}
+		}
+		if urlExpr == nil || !validHTTPMethods[method] {
+			return nil
+		}
+		return HTTPRequestExpr{
+			Method: method,
+			URL:    urlExpr,
+			Body:   bodyExpr,
+		}
 	default:
-		v.addIssue(node.ID, "invalid_connection", fmt.Sprintf("block kind %q cannot be used as a numeric expression", node.Kind))
+		v.addIssue(node.ID, "invalid_connection", fmt.Sprintf("block kind %q cannot be used as a value expression", node.Kind))
 		return nil
 	}
 }
 
-func (v *validator) checkIntegerLiteralBound(blockID, port string, expr Expr) {
-	num, ok := expr.(NumberExpr)
-	if !ok {
-		return
+func (v *validator) resolveStringInput(targetID, port string, inline *string, required bool, exprStack map[string]bool) Expr {
+	edges := v.in[portKey{nodeID: targetID, port: port}]
+	for _, ie := range edges {
+		v.usedEdges[ie.idx] = true
 	}
-	if math.Trunc(num.Value) != num.Value {
-		v.addIssue(blockID, "non_integer_bound", fmt.Sprintf("for loop %q literal bound must be an integer", port))
+	if len(edges) > 1 {
+		v.addIssue(targetID, "ambiguous_connection", fmt.Sprintf("input port %q has multiple incoming connections", port))
+		return nil
+	}
+	if len(edges) == 1 {
+		edge := edges[0].edge
+		if edge.SourcePort != "value" {
+			v.addIssue(targetID, "invalid_connection", fmt.Sprintf("input port %q must connect from source port \"value\"", port))
+			return nil
+		}
+		return v.resolveExprNode(edge.Source, exprStack)
+	}
+	if inline != nil {
+		if !utf8.ValidString(*inline) {
+			v.addIssue(targetID, "invalid_string", fmt.Sprintf("input %q must be valid UTF-8 text", port))
+			return nil
+		}
+		if len(*inline) > MaxStringLiteralBytes {
+			v.addIssue(targetID, "string_too_long", fmt.Sprintf("input %q exceeds maximum length (%d bytes)", port, MaxStringLiteralBytes))
+			return nil
+		}
+		if required && strings.TrimSpace(*inline) == "" {
+			v.addIssue(targetID, "missing_input", fmt.Sprintf("required input %q must not be blank", port))
+			return nil
+		}
+		return StringExpr{Value: *inline}
+	}
+	if required {
+		v.addIssue(targetID, "missing_input", fmt.Sprintf("required input %q is not connected or provided", port))
+	}
+	return nil
+}
+
+func (v *validator) checkIntegerLiteralBound(blockID, port string, expr Expr) {
+	switch e := expr.(type) {
+	case NumberExpr:
+		if math.Trunc(e.Value) != e.Value {
+			v.addIssue(blockID, "non_integer_bound", fmt.Sprintf("for loop %q literal bound must be an integer", port))
+		}
+	case StringExpr:
+		v.addIssue(blockID, "non_integer_bound", fmt.Sprintf("for loop %q bound must be an integer, not a string", port))
 	}
 }
 

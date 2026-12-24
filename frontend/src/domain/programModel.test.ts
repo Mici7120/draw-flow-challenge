@@ -14,7 +14,7 @@ import {
 } from "./programModel";
 
 describe("programModel", () => {
-  it("defines all 9 canonical block kinds matching Sub-spec 1", () => {
+  it("defines all 12 canonical block kinds matching Sub-specs 1 and 4", () => {
     expect(BLOCK_KINDS).toEqual([
       "start",
       "code_block",
@@ -23,10 +23,13 @@ describe("programModel", () => {
       "assign",
       "output",
       "number",
+      "string",
       "variable",
       "math",
+      "concat",
+      "http_request",
     ]);
-    expect(Object.keys(BLOCK_CATALOG)).toHaveLength(9);
+    expect(Object.keys(BLOCK_CATALOG)).toHaveLength(12);
     expect(MAX_NODES).toBe(100);
     expect(MAX_NAME_LENGTH).toBe(120);
     expect(BLOCK_DND_MIME).toBe("application/x-drawflow-block-kind");

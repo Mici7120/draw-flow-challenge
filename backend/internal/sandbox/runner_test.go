@@ -16,43 +16,43 @@ func TestRunner_SuccessCases(t *testing.T) {
 		name     string
 		code     string
 		wantOut  string
-		wantVars map[string]float64
+		wantVars map[string]any
 	}{
 		{
 			name:     "empty program succeeds with empty output and variables",
 			code:     "",
 			wantOut:  "",
-			wantVars: map[string]float64{},
+			wantVars: map[string]any{},
 		},
 		{
 			name:     "AC-1 add 2 + 3 assign x and print x",
 			code:     "x = 2 + 3\nprint(x)",
 			wantOut:  "5",
-			wantVars: map[string]float64{"x": 5},
+			wantVars: map[string]any{"x": float64(5)},
 		},
 		{
 			name:     "AC-2 assignment without print",
 			code:     "total = 4 * 5",
 			wantOut:  "",
-			wantVars: map[string]float64{"total": 20},
+			wantVars: map[string]any{"total": float64(20)},
 		},
 		{
 			name:     "float division 5 / 2 == 2.5",
 			code:     "q = 5 / 2\nprint(q)",
 			wantOut:  "2.5",
-			wantVars: map[string]float64{"q": 2.5},
+			wantVars: map[string]any{"q": float64(2.5)},
 		},
 		{
 			name:     "AC-4 inclusive for with nested if",
 			code:     "total = 0\nfor i in range(1, 4 + 1):\n    if i > 0:\n        total = total + i",
 			wantOut:  "",
-			wantVars: map[string]float64{"total": 10, "i": 4},
+			wantVars: map[string]any{"total": float64(10), "i": float64(4)},
 		},
 		{
 			name:     "AC-5 descending for 5..2 runs zero times with pass",
 			code:     "for i in range(5, 2 + 1):\n    pass",
 			wantOut:  "",
-			wantVars: map[string]float64{},
+			wantVars: map[string]any{},
 		},
 	}
 

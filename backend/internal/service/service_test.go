@@ -108,7 +108,7 @@ func TestProgramService_CRUDAndRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunSavedProgram: %v", err)
 	}
-	if res.Status != sandbox.StatusSucceeded || res.PythonCode != "x = 2 + 3\nprint(x)" || res.Output != "5" || res.Variables["x"] != 5 {
+	if res.Status != sandbox.StatusSucceeded || res.PythonCode != "x = 2 + 3\nprint(x)" || res.Output != "5" || res.Variables["x"] != float64(5) {
 		t.Fatalf("RunSavedProgram result = %+v", res)
 	}
 	afterRun, err := svc.GetProgram(t.Context(), created.ID)

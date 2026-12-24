@@ -54,6 +54,7 @@ describe("WCAG 2.2 AA contrast tokens (AC-11)", () => {
       ["syntax keyword on code bg", "--color-syntax-keyword", "--color-code-bg"],
       ["syntax builtin on code bg", "--color-syntax-builtin", "--color-code-bg"],
       ["syntax number on code bg", "--color-syntax-number", "--color-code-bg"],
+      ["syntax string on code bg", "--color-syntax-string", "--color-code-bg"],
       ["syntax operator on code bg", "--color-syntax-operator", "--color-code-bg"],
       ["syntax identifier on code bg", "--color-syntax-identifier", "--color-code-bg"],
       ["syntax plain on code bg", "--color-syntax-plain", "--color-code-bg"],

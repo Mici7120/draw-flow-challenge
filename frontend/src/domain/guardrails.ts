@@ -186,6 +186,13 @@ export function formatNodeSummary(node: GraphNode): string {
   if (node.kind === "number" && node.data.value !== undefined) {
     return `${base} (${node.data.value}) [${node.id}]`;
   }
+  if (node.kind === "string" && node.data.text !== undefined) {
+    const preview = node.data.text.length > 16 ? `${node.data.text.slice(0, 16)}…` : node.data.text;
+    return `${base} ("${preview}") [${node.id}]`;
+  }
+  if (node.kind === "http_request" && node.data.method) {
+    return `${base} (${node.data.method.toUpperCase()}) [${node.id}]`;
+  }
   if (
     (node.kind === "variable" || node.kind === "assign" || node.kind === "for") &&
     node.data.name

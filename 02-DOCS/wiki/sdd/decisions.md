@@ -152,4 +152,17 @@
 - **why:** Respects `02-DOCS/wiki/sdd/config.yaml`'s `ask-on-risk` delivery strategy above the 400-line / 12-file review budget and gives the human owner final sign-off on Sub-spec 3 (completing all 3 challenge sub-specs).
 - **supersedes:** none
 
+---
+
+## D-0013 — Sub-spec 4 (`strings-and-http-blocks`): host-mediated HTTP IPC and string support
+- **date:** 2026-12-20
+- **context:** After completing Sub-specs 1–3, the user selected the challenge stretch goals for **string values & blocks** (`string`, `concat`, print/compare) and **HTTP request blocks** (`GET`/`POST` with SSRF protections), starting with an SDD spec and plan.
+- **options considered:**
+  1. Host-mediated HTTP via Go `internal/httpguard` (CIDR blocklist, DNS resolution + pinned-IP `DialContext`, redirect re-validation, size/time/count caps, optional `HTTP_ALLOWED_HOSTS` & kill-switch) communicating with the isolated Python sandbox over dedicated IPC pipes (`fd 4`/`fd 5`), keeping `import`, `socket`, and `urllib` 100% blocked inside Python.
+  2. Allowing direct `urllib.request` / `http.client` imports inside the Python sandbox.
+- **decision:** Option 1 — host-mediated HTTP via Go `internal/httpguard` + dedicated IPC pipes; string literals (`string`) and `concat` (`str(l) + str(r)`) with widened `RunResult.variables` (`number | string`).
+- **why:** Preserves Constitution Principle 13 (zero direct Python networking or imports), provides real SSRF defense-in-depth including DNS rebinding and redirect protection in Go, and maintains deterministic Go↔TS live preview parity.
+- **supersedes:** none
+
+
 
